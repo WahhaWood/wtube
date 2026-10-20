@@ -47,6 +47,11 @@
     <string name="video_show_more">ещё</string>
     <string name="video_show_less">Свернуть</string>
     <string name="video_chapters">Главы</string>
+    <string name="video_transcript">Расшифровка</string>
+    <string name="transcript_search">Поиск по тексту</string>
+    <string name="transcript_nothing_found">Ничего не найдено</string>
+    <string name="transcript_empty">В субтитрах нет текста</string>
+    <string name="transcript_follow">К текущему месту</string>
     <string name="video_comments">Комментарии</string>
     <string name="comments_empty">Комментариев пока нет</string>
     <string name="comment_pinned">Закреплён</string>
@@ -116,6 +121,10 @@
     <string name="back">Назад</string>
     <string name="item_more">Ещё</string>
     <string name="item_open_channel">Перейти на канал</string>
+    <string name="item_not_interested">Не интересно</string>
+    <string name="item_dont_recommend">Не рекомендовать канал</string>
+    <string name="hidden_video_done">Видео больше не будет в рекомендациях</string>
+    <string name="hidden_channel_done">Канал «%1$s» больше не будет в рекомендациях</string>
     <string name="video_open_channel">Канал</string>
 
     <string name="library_history">История</string>
@@ -182,6 +191,16 @@
     <string name="settings_glass">Жидкое стекло</string>
     <string name="settings_glass_summary">Стеклянная панель вкладок и мини-плеер</string>
     <string name="settings_glass_unsupported">Нужен Android 13 или новее</string>
+    <string name="settings_recommendations">Рекомендации</string>
+    <string name="settings_hide_watched">Скрывать просмотренные в подписках</string>
+    <string name="settings_hide_watched_summary">Досмотренные до конца видео пропадают из ленты подписок</string>
+    <string name="settings_hidden">Скрытое</string>
+    <string name="settings_hidden_summary">Каналов: %1$d, видео: %2$d</string>
+    <string name="settings_hidden_none">Ничего не скрыто</string>
+    <string name="hidden_hint">Скрытое не появляется на главной, в поиске и похожих видео. Подписки, каналы и плейлисты показывают всё.</string>
+    <string name="hidden_channels">Каналы</string>
+    <string name="hidden_videos">Видео «Не интересно»</string>
+    <string name="hidden_restore">Вернуть</string>
     <string name="settings_history">История</string>
     <string name="settings_save_history">Сохранять историю просмотра</string>
     <string name="settings_save_history_summary">По ней строятся рекомендации на главной</string>

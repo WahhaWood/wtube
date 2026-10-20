@@ -1,6 +1,7 @@
 package dev.wahha.wtube
 
 import dev.wahha.wtube.data.Http
+import dev.wahha.wtube.data.Transcript
 import dev.wahha.wtube.data.VideoItem
 import dev.wahha.wtube.data.YouTube
 import dev.wahha.wtube.data.account.Session
@@ -73,6 +74,26 @@ class ExtractorSmokeTest {
         assertTrue("not WebVTT: ${original.take(100)}", "-->" in original)
         val translated = fetchSubtitles(subtitleUrl(track.content, translateTo = "ru"))
         println("translation: " + if ("-->" in translated) "works" else "refused")
+    }
+
+    // The transcript comes from a caption track as json3: get_transcript wants a PO token.
+    @Test
+    fun transcriptFromCaptionTracks() = runBlocking {
+        val captions = YouTube.video("dQw4w9WgXcQ").captions
+        println("caption tracks: " + captions.joinToString { it.language + if (it.auto) "(auto)" else "" })
+        for (track in listOfNotNull(Transcript.preferred(captions, "ru"), captions.firstOrNull { it.auto })) {
+            val lines = Transcript.load(track)
+            println("${track.language}${if (track.auto) "(auto)" else ""}: ${lines.size} lines, first \"${lines.firstOrNull()?.text}\"")
+            assertTrue(lines.size > 10)
+            assertEquals(lines.map { it.startMs }.sorted(), lines.map { it.startMs })
+        }
+    }
+
+    @Test
+    fun anonymousWatchHasMostReplayed() = runBlocking {
+        val heatmap = Actions.watch("dQw4w9WgXcQ", session = null).heatmap
+        println("heatmap: ${heatmap.size} slices, peak at ${heatmap.indexOf(heatmap.maxOrNull())}")
+        assertTrue(heatmap.size >= 50 && heatmap.all { it in 0f..1f })
     }
 
     @Test

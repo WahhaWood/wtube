@@ -29,6 +29,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -44,7 +45,10 @@ import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
 import dev.wahha.wtube.R
 import dev.wahha.wtube.data.ChannelItem
+import dev.wahha.wtube.data.History
 import dev.wahha.wtube.data.Item
+import dev.wahha.wtube.data.Settings
+import dev.wahha.wtube.data.VideoItem
 import dev.wahha.wtube.data.account.Account
 import dev.wahha.wtube.data.account.Session
 import dev.wahha.wtube.data.innertube.Feeds
@@ -110,6 +114,11 @@ fun SubscriptionsScreen(vm: SubscriptionsViewModel = viewModel()) {
     val listState = rememberLazyListState()
     LoadMoreEffect(listState) { videos.loadMore() }
     val active = session?.expired == false
+    val settings by Settings.current.collectAsStateWithLifecycle()
+    val history by History.entries.collectAsStateWithLifecycle()
+    val finished = remember(history, settings.hideWatched) {
+        if (settings.hideWatched) history.filter { it.finished }.mapTo(HashSet()) { it.video.id } else emptySet()
+    }
 
     PullToRefreshBox(
         isRefreshing = videos.refreshing,
@@ -147,7 +156,7 @@ fun SubscriptionsScreen(vm: SubscriptionsViewModel = viewModel()) {
                             MessageState(WIcons.Subscriptions, stringResource(R.string.subscriptions_empty))
                         }
                         else -> {
-                            items(videos.items, key = { it.url }) { ItemView(it) }
+                            items(videos.items.filter { it !is VideoItem || it.id !in finished }, key = { it.url }) { ItemView(it) }
                             item(key = "footer") { ListFooter(videos.loading, videos.error, videos::retry) }
                         }
                     }

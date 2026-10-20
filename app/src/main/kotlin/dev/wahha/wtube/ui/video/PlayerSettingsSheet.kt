@@ -257,7 +257,7 @@ private fun qualityLabel(format: Format): String {
 }
 
 /** "Английский", from a language tag, in Russian whatever the phone's language. */
-private fun languageName(tag: String?): String? = tag?.takeIf { it.isNotEmpty() }?.let {
+internal fun languageName(tag: String?): String? = tag?.takeIf { it.isNotEmpty() }?.let {
     Locale.forLanguageTag(it).getDisplayName(Locale.forLanguageTag("ru")).replaceFirstChar { c -> c.titlecase(Locale.forLanguageTag("ru")) }
 }
 

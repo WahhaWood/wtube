@@ -12,20 +12,26 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyItemScope
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Switch
@@ -39,8 +45,10 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
 import androidx.datastore.preferences.core.Preferences
@@ -49,14 +57,18 @@ import dev.wahha.wtube.BuildConfig
 import dev.wahha.wtube.R
 import dev.wahha.wtube.data.Backup
 import dev.wahha.wtube.data.ErrorLog
+import dev.wahha.wtube.data.Hidden
+import dev.wahha.wtube.data.HiddenItems
 import dev.wahha.wtube.data.History
 import dev.wahha.wtube.data.SearchHistory
 import dev.wahha.wtube.data.Settings
 import dev.wahha.wtube.data.SponsorBlock
 import dev.wahha.wtube.player.sponsorCategoryLabel
+import dev.wahha.wtube.ui.components.Avatar
 import dev.wahha.wtube.ui.components.LocalBottomInset
 import dev.wahha.wtube.ui.components.LocalNavigator
 import dev.wahha.wtube.ui.components.Notices
+import dev.wahha.wtube.ui.components.Thumbnail
 import dev.wahha.wtube.ui.glass.GlassSupported
 import dev.wahha.wtube.ui.icon.ArrowBack
 import dev.wahha.wtube.ui.icon.Check
@@ -71,6 +83,7 @@ import kotlinx.coroutines.withContext
 fun SettingsScreen() {
     val nav = LocalNavigator.current
     val settings by Settings.current.collectAsStateWithLifecycle()
+    val hidden by Hidden.items.collectAsStateWithLifecycle()
     var sheet by rememberSaveable { mutableStateOf<SettingsSheet?>(null) }
     var clearOpen by rememberSaveable { mutableStateOf(false) }
     val context = LocalContext.current
@@ -191,6 +204,19 @@ fun SettingsScreen() {
             SwitchRow(stringResource(R.string.settings_dislikes), stringResource(R.string.settings_dislikes_summary), settings.showDislikes, Settings.ShowDislikes)
         }
 
+        item { SectionHeader(stringResource(R.string.settings_recommendations)) }
+        item {
+            SwitchRow(stringResource(R.string.settings_hide_watched), stringResource(R.string.settings_hide_watched_summary), settings.hideWatched, Settings.HideWatched)
+        }
+        item {
+            val summary = if (hidden.channels.isEmpty() && hidden.videos.isEmpty()) {
+                stringResource(R.string.settings_hidden_none)
+            } else {
+                stringResource(R.string.settings_hidden_summary, hidden.channels.size, hidden.videos.size)
+            }
+            ValueRow(stringResource(R.string.settings_hidden), summary) { sheet = SettingsSheet.Hidden }
+        }
+
         item { SectionHeader(stringResource(R.string.settings_history)) }
         item {
             SwitchRow(stringResource(R.string.settings_save_history), stringResource(R.string.settings_save_history_summary), settings.saveHistory, Settings.SaveHistory)
@@ -246,6 +272,7 @@ fun SettingsScreen() {
             dismiss,
         )
         SettingsSheet.SponsorCategories -> SponsorCategoriesSheet(settings.sponsorCategories, dismiss)
+        SettingsSheet.Hidden -> HiddenSheet(hidden, dismiss)
         SettingsSheet.Font ->
             ChoiceSheet(stringResource(R.string.settings_font), FontNames.indices.toList(), settings.font, { stringResource(FontNames[it]) }, Settings.Font, dismiss)
         SettingsSheet.TextSize ->
@@ -285,7 +312,7 @@ private suspend fun shareLog(context: Context) {
 private fun qualityLabel(maxQuality: Int): String =
     if (maxQuality == 0) stringResource(R.string.settings_quality_auto) else stringResource(R.string.settings_quality_max, maxQuality)
 
-private enum class SettingsSheet { Quality, QualityMobile, Speed, DoubleTap, SubtitleLanguage, SubtitleSize, SponsorCategories, Font, TextSize }
+private enum class SettingsSheet { Quality, QualityMobile, Speed, DoubleTap, SubtitleLanguage, SubtitleSize, SponsorCategories, Font, TextSize, Hidden }
 
 // In the order of the theme's font families and text scales.
 private val FontNames = listOf(R.string.settings_font_inter, R.string.settings_font_system, R.string.settings_font_montserrat)
@@ -330,6 +357,48 @@ private fun SponsorCategoriesSheet(selected: Set<String>, onDismiss: () -> Unit)
                 }
             }
         }
+    }
+}
+
+/** Hidden channels and "Not interested" videos, each with a way back into recommendations. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun HiddenSheet(hidden: HiddenItems, onDismiss: () -> Unit) {
+    ModalBottomSheet(onDismissRequest = onDismiss, containerColor = MaterialTheme.colorScheme.surfaceContainerLow) {
+        LazyColumn(Modifier.fillMaxHeight(0.85f), contentPadding = PaddingValues(bottom = 16.dp)) {
+            item {
+                Column(Modifier.padding(horizontal = 24.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(stringResource(R.string.settings_hidden), style = MaterialTheme.typography.titleMedium)
+                    Text(stringResource(R.string.hidden_hint), style = MaterialTheme.typography.bodyMedium)
+                }
+            }
+            if (hidden.channels.isEmpty() && hidden.videos.isEmpty()) {
+                item { Text(stringResource(R.string.settings_hidden_none), style = MaterialTheme.typography.bodyLarge, modifier = Modifier.padding(24.dp)) }
+            }
+            if (hidden.channels.isNotEmpty()) item { SectionHeader(stringResource(R.string.hidden_channels)) }
+            items(hidden.channels, key = { "channel_" + it.url }) { channel ->
+                HiddenRow(channel.name, onRestore = { Hidden.showChannel(channel.url) }) { Avatar(channel.avatar, 36.dp) }
+            }
+            if (hidden.videos.isNotEmpty()) item { SectionHeader(stringResource(R.string.hidden_videos)) }
+            items(hidden.videos, key = { "video_" + it.id }) { video ->
+                HiddenRow(video.title, onRestore = { Hidden.showVideo(video.id) }) {
+                    Thumbnail(video.thumbnail, Modifier.width(64.dp).clip(RoundedCornerShape(6.dp)))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun LazyItemScope.HiddenRow(title: String, onRestore: () -> Unit, leading: @Composable () -> Unit) {
+    Row(
+        Modifier.animateItem().fillMaxWidth().padding(start = 20.dp, end = 8.dp, top = 4.dp, bottom = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        leading()
+        Text(title, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurface, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+        TextButton(onClick = onRestore) { Text(stringResource(R.string.hidden_restore), color = LocalContentColor.current) }
     }
 }
 

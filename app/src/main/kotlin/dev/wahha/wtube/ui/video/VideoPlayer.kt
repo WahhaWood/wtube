@@ -18,6 +18,7 @@ import android.provider.Settings.System as SystemSettings
 import androidx.annotation.OptIn
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
@@ -66,6 +67,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
@@ -147,6 +150,8 @@ fun VideoPlayer(
     thumbnail: String?,
     storyboard: List<Frameset>,
     chapters: List<Chapter>,
+    // "Most replayed": intensities of equal slices of the video, drawn over the seek bar while seeking.
+    heatmap: List<Float>,
     fullscreen: Boolean,
     onToggleFullscreen: () -> Unit,
     onCollapse: () -> Unit,
@@ -390,6 +395,7 @@ fun VideoPlayer(
                 title = title,
                 channel = channel,
                 chapters = chapters,
+                heatmap = heatmap,
                 fullscreen = fullscreen,
                 ended = ended,
                 buffering = buffering,
@@ -493,6 +499,7 @@ private fun Controls(
     title: String?,
     channel: String?,
     chapters: List<Chapter>,
+    heatmap: List<Float>,
     fullscreen: Boolean,
     ended: Boolean,
     buffering: Boolean,
@@ -667,6 +674,7 @@ private fun Controls(
                 buffered = state.buffered,
                 duration = state.duration,
                 chapters = chapters,
+                heatmap = heatmap,
                 segments = segments?.takeIf { it.videoId == state.mediaId }?.segments.orEmpty(),
                 scrub = scrub,
                 onScrub = onScrub,
@@ -764,7 +772,8 @@ private fun BoxScope.SeekBurstOverlay(burst: SeekBurst) {
 
 /**
  * Rounded track that thickens under the finger; drags preview through [onScrub], release seeks. With
- * chapters the track breaks into pieces at their starts, as in YouTube.
+ * chapters the track breaks into pieces at their starts, as in YouTube; while the finger is on it the
+ * "Most replayed" graph rises above it.
  */
 @Composable
 private fun SeekBar(
@@ -772,6 +781,7 @@ private fun SeekBar(
     buffered: Long,
     duration: Long,
     chapters: List<Chapter>,
+    heatmap: List<Float>,
     segments: List<Segment>,
     scrub: Float?,
     onScrub: (Float?) -> Unit,
@@ -784,6 +794,7 @@ private fun SeekBar(
     val bufferedFraction = if (duration > 0) (buffered.toFloat() / duration).coerceIn(0f, 1f) else 0f
     val track by animateDpAsState(if (scrub != null) 6.dp else 4.dp, label = "track")
     val thumb by animateDpAsState(if (scrub != null) 18.dp else 13.dp, label = "thumb")
+    val graph by animateFloatAsState(if (scrub != null && heatmap.size > 1) 1f else 0f, label = "heatmap")
     val density = LocalDensity.current
 
     Box(
@@ -818,7 +829,9 @@ private fun SeekBar(
         val loaded = colors.onSurface.copy(alpha = 0.4f)
         val played = colors.primary
         val mark = colors.tertiary
+        val heat = colors.onSurface
         Canvas(Modifier.fillMaxWidth().height(track)) {
+            if (graph > 0f) drawHeatmap(heatmap, heat.copy(alpha = 0.35f * graph), graph)
             val gap = 2.dp.toPx()
             val radius = CornerRadius(size.height / 2f)
             // Chapter starts as x positions; the first chapter starts at 0 and makes no break.
@@ -857,3 +870,35 @@ private fun SeekBar(
         )
     }
 }
+
+/**
+ * The "Most replayed" graph right above the track: a smooth curve through the middle of each slice, from
+ * [HeatmapMin] for the least replayed to [HeatmapMax] for the most, grown by [grow] as it appears.
+ */
+private fun DrawScope.drawHeatmap(heatmap: List<Float>, color: Color, grow: Float) {
+    val base = -HeatmapGap.toPx()
+    val low = HeatmapMin.toPx()
+    val high = HeatmapMax.toPx()
+    val step = size.width / heatmap.size
+    val points = heatmap.mapIndexed { i, v -> Offset(step * (i + 0.5f), base - (low + (high - low) * v) * grow) }
+    val path = Path().apply {
+        moveTo(0f, base)
+        lineTo(0f, points.first().y)
+        lineTo(points.first().x, points.first().y)
+        // Through the midpoints, each slice's own point as the control: no overshoot between slices.
+        for (i in 1 until points.size) {
+            val from = points[i - 1]
+            val to = points[i]
+            quadraticTo(from.x, from.y, (from.x + to.x) / 2f, (from.y + to.y) / 2f)
+        }
+        lineTo(points.last().x, points.last().y)
+        lineTo(size.width, points.last().y)
+        lineTo(size.width, base)
+        close()
+    }
+    drawPath(path, color)
+}
+
+private val HeatmapGap = 6.dp
+private val HeatmapMin = 2.dp
+private val HeatmapMax = 30.dp

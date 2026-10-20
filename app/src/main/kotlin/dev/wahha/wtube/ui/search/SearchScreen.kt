@@ -64,6 +64,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
 import dev.wahha.wtube.R
+import dev.wahha.wtube.data.Hidden
 import dev.wahha.wtube.data.Item
 import dev.wahha.wtube.data.LinkTarget
 import dev.wahha.wtube.data.SearchHistory
@@ -300,6 +301,7 @@ private fun SuggestionRow(
 @Composable
 private fun Results(vm: SearchViewModel, onScroll: () -> Unit) {
     val results = vm.results
+    val hidden by Hidden.items.collectAsStateWithLifecycle()
     val listState = rememberLazyListState()
     LoadMoreEffect(listState) { results.loadMore() }
     OnScrollEffect(listState, onScroll)
@@ -316,7 +318,7 @@ private fun Results(vm: SearchViewModel, onScroll: () -> Unit) {
             modifier = Modifier.fillMaxSize().testTag("search_results"),
             contentPadding = PaddingValues(top = 8.dp, bottom = bottom),
         ) {
-            items(results.items, key = { it.url }) { ItemView(it) }
+            items(results.items.filter(hidden::allows), key = { it.url }) { ItemView(it) }
             item(key = "footer") { ListFooter(results.loading, results.error, results::retry) }
             item { Spacer(Modifier.height(8.dp)) }
         }

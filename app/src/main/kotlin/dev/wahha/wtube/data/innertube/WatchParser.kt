@@ -13,10 +13,11 @@ enum class LikeStatus { LIKE, DISLIKE, INDIFFERENT }
 data class VideoState(val like: LikeStatus, val channelId: String?, val subscribed: Boolean?)
 
 /**
- * The watch page as the account sees it: [state] (null on the anonymous page) and the token of the first
- * comments page (null when off).
+ * The watch page as the account sees it: [state] (null on the anonymous page), the token of the first
+ * comments page (null when off) and the "Most replayed" graph: intensities 0..1 of equal slices of the
+ * video, in order (empty when YouTube has none, as for new or short videos).
  */
-class Watch(val state: VideoState?, val commentsToken: String?)
+class Watch(val state: VideoState?, val commentsToken: String?, val heatmap: List<Float> = emptyList())
 
 /** One of the account's playlists in "Save to"; [contains] says whether the video is in it already. */
 data class PlaylistOption(val id: String, val title: String, val contains: Boolean, val privacy: String?)
@@ -49,7 +50,16 @@ object WatchParser {
         return Watch(
             state = VideoState(LikeStatus.entries.firstOrNull { it.name == like } ?: LikeStatus.INDIFFERENT, channelId, subscribed),
             commentsToken = comments?.let(::continuationToken),
+            heatmap = heatmap(updates),
         )
+    }
+
+    // The web player draws it from a markers entity: equal slices, each with its normalized replay score.
+    private fun heatmap(updates: Any?): List<Float> {
+        val markers = FeedParser.findFirst(updates, "markersList") { it.getString("markerType") == "MARKER_TYPE_HEATMAP" }
+            ?.getArray("markers")?.filterIsInstance<JsonObject>().orEmpty()
+        return markers.sortedBy { it.getString("startMillis")?.toLongOrNull() ?: 0 }
+            .map { it.getDouble("intensityScoreNormalized").toFloat().coerceIn(0f, 1f) }
     }
 
     /** Whether the account follows the channel of a channel page (`browse` with its `UC…` id); null when unknown. */

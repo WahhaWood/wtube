@@ -32,6 +32,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import dev.wahha.wtube.R
 import dev.wahha.wtube.ui.components.Notices
 import dev.wahha.wtube.ui.components.errorDetail
+import dev.wahha.wtube.data.Hidden
 import dev.wahha.wtube.data.History
 import dev.wahha.wtube.data.Item
 import dev.wahha.wtube.data.ItemsPage
@@ -132,6 +133,7 @@ fun HomeScreen(vm: HomeViewModel = viewModel()) {
     val entries by History.entries.collectAsStateWithLifecycle()
     val accountLoaded by Account.loaded.collectAsStateWithLifecycle()
     val session by Account.session.collectAsStateWithLifecycle()
+    val hidden by Hidden.items.collectAsStateWithLifecycle()
     LaunchedEffect(historyLoaded, accountLoaded, session, entries.isEmpty()) {
         if (historyLoaded && accountLoaded) vm.sync(session, entries.isEmpty())
     }
@@ -166,7 +168,7 @@ fun HomeScreen(vm: HomeViewModel = viewModel()) {
                 vm.hasSource == null || feed.initialLoading -> item(key = "skeleton") { FeedSkeleton() }
                 feed.items.isEmpty() && feed.error != null -> item(key = "error") { ErrorState(feed.error!!, feed::retry) }
                 else -> {
-                    items(feed.items, key = { it.url }) { ItemView(it) }
+                    items(feed.items.filter(hidden::allows), key = { it.url }) { ItemView(it) }
                     item(key = "footer") { ListFooter(feed.loading, feed.error, feed::retry) }
                 }
             }

@@ -6,6 +6,7 @@ import coil3.PlatformContext
 import coil3.SingletonImageLoader
 import coil3.network.okhttp.OkHttpNetworkFetcherFactory
 import coil3.request.crossfade
+import dev.wahha.wtube.data.Hidden
 import dev.wahha.wtube.data.ErrorLog
 import dev.wahha.wtube.data.History
 import dev.wahha.wtube.data.Http
@@ -24,6 +25,7 @@ class WTubeApplication : Application(), SingletonImageLoader.Factory {
         Settings.init(this)
         History.init(this)
         SearchHistory.init(this)
+        Hidden.init(this)
         Downloads.init(this)
         Account.init(this)
     }

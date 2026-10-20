@@ -3,9 +3,11 @@ package dev.wahha.wtube.ui.video
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import dev.wahha.wtube.download.DownloadState
+import dev.wahha.wtube.ui.icon.Article
 import dev.wahha.wtube.ui.icon.DownloadDone
 import dev.wahha.wtube.ui.icon.Download
 import dev.wahha.wtube.ui.downloads.DownloadSheet
+import dev.wahha.wtube.data.Hidden
 import dev.wahha.wtube.data.VideoItem
 import dev.wahha.wtube.download.Downloads
 import dev.wahha.wtube.data.Settings
@@ -148,6 +150,10 @@ class VideoViewModel : ViewModel() {
     var commentSort by mutableIntStateOf(0)
         private set
 
+    /** YouTube's "Most replayed" graph: intensities 0..1 of equal slices of the video; empty when it has none. */
+    var heatmap by mutableStateOf<List<Float>>(emptyList())
+        private set
+
     /** Return YouTube Dislike's estimate; -1 when off or unknown. */
     var dislikes by mutableLongStateOf(-1L)
         private set
@@ -189,6 +195,7 @@ class VideoViewModel : ViewModel() {
         commentSort = 0
         replies.clear()
         dislikes = -1
+        heatmap = emptyList()
         comments = PagedList(viewModelScope, Comment::id) { loadComments(id, it) }
         load()
     }
@@ -212,7 +219,9 @@ class VideoViewModel : ViewModel() {
                 }
                 this@VideoViewModel.details = details
                 comments?.refresh()
-                watch.await()?.state?.let { s ->
+                val watched = watch.await()
+                heatmap = watched?.heatmap.orEmpty()
+                watched?.state?.let { s ->
                     ratedBefore = s.like
                     state = if (s.channelId != null) s else s.copy(channelId = details.item.channelUrl?.substringAfter("/channel/", "")?.ifEmpty { null })
                 }
@@ -346,11 +355,17 @@ class VideoViewModel : ViewModel() {
     }
 
     val hasNext: Boolean
-        get() = PlayQueue.items.value.isNotEmpty() || details?.related.orEmpty().any { it is VideoItem && !it.isLive && it.id != id }
+        get() = PlayQueue.items.value.isNotEmpty() || nextCandidates().isNotEmpty()
+
+    // Related videos "next" and autoplay may pick: not live, not this one, not hidden.
+    private fun nextCandidates(): List<VideoItem> {
+        val hidden = Hidden.items.value
+        return details?.related.orEmpty().filterIsInstance<VideoItem>().filter { !it.isLive && it.id != id && hidden.allows(it) }
+    }
 
     /** The video "next" plays: the queue's first, else the first related one not watched yet, as autoplay picks. */
     fun playNext() {
-        val next = PlayQueue.pop() ?: details?.related.orEmpty().filterIsInstance<VideoItem>().filter { !it.isLive && it.id != id }.let { related ->
+        val next = PlayQueue.pop() ?: nextCandidates().let { related ->
             val watched = History.entries.value.mapTo(HashSet()) { it.video.id }
             related.firstOrNull { it.id !in watched } ?: related.firstOrNull()
         }
@@ -375,6 +390,7 @@ class VideoViewModel : ViewModel() {
         commentBox = null
         commentSorts = emptyList()
         replies.clear()
+        heatmap = emptyList()
         playPending = false
         previous.clear()
     }
@@ -440,14 +456,17 @@ private fun Details(vm: VideoViewModel, details: VideoDetails, comments: PagedLi
     var saving by remember { mutableStateOf(false) }
     var queueOpen by remember { mutableStateOf(false) }
     var downloading by remember { mutableStateOf(false) }
+    var transcriptOpen by remember { mutableStateOf(false) }
     val haptic = LocalHapticFeedback.current
     val downloads by Downloads.entries.collectAsStateWithLifecycle()
     val ours = downloads.filter { it.video.id == video.id }
     val queue by PlayQueue.items.collectAsStateWithLifecycle()
+    val hidden by Hidden.items.collectAsStateWithLifecycle()
     if (commentsOpen) CommentsSheet(vm, comments, onLink, onDismiss = { commentsOpen = false })
     if (saving) SaveSheet(video.id, onDismiss = { saving = false })
     if (queueOpen) QueueSheet(onDismiss = { queueOpen = false })
     if (downloading) DownloadSheet(video, onDismiss = { downloading = false })
+    if (transcriptOpen) TranscriptSheet(video.id, details.captions, onSeek, onDismiss = { transcriptOpen = false })
     LazyColumn(
         Modifier.fillMaxSize(),
         contentPadding = PaddingValues(bottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + 16.dp),
@@ -507,6 +526,9 @@ private fun Details(vm: VideoViewModel, details: VideoDetails, comments: PagedLi
                     if (vm.dislikes >= 0) ActionPill(WIcons.ThumbDown, formatCompact(vm.dislikes), onClick = null)
                 }
                 ActionPill(WIcons.Share, stringResource(R.string.video_share)) { shareVideo(context, video) }
+                if (details.captions.isNotEmpty()) {
+                    ActionPill(WIcons.Article, stringResource(R.string.video_transcript)) { transcriptOpen = true }
+                }
                 if (!video.isLive) {
                     if (ours.any { it.state == DownloadState.DONE }) {
                         ActionPill(WIcons.DownloadDone, stringResource(R.string.downloads_saved)) { nav.openDownloads() }
@@ -526,7 +548,7 @@ private fun Details(vm: VideoViewModel, details: VideoDetails, comments: PagedLi
         }
         item(key = "comments") { CommentsPreview(comments, onOpen = { commentsOpen = true }) }
         item(key = "related_gap") { Spacer(Modifier.height(12.dp)) }
-        items(details.related, key = { "related_" + it.url }) { ItemView(it) }
+        items(details.related.filter(hidden::allows), key = { "related_" + it.url }) { ItemView(it) }
     }
 }
 

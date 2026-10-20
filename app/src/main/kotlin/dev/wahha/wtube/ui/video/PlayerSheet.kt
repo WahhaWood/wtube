@@ -412,6 +412,7 @@ fun PlayerSheet(
                                 thumbnail = details?.item?.thumbnail ?: state.metadata.artworkUri?.toString(),
                                 storyboard = details?.storyboard.orEmpty(),
                                 chapters = details?.chapters.orEmpty(),
+                                heatmap = vm.heatmap,
                                 fullscreen = fullscreen,
                                 onToggleFullscreen = toggleFullscreen,
                                 onCollapse = if (fullscreen) toggleFullscreen else sheet::collapse,

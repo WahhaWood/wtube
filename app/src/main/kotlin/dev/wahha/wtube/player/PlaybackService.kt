@@ -34,6 +34,7 @@ import androidx.media3.session.SessionResult
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
 import dev.wahha.wtube.MainActivity
+import dev.wahha.wtube.data.Hidden
 import dev.wahha.wtube.data.History
 import dev.wahha.wtube.data.Settings
 import dev.wahha.wtube.data.VideoItem
@@ -171,9 +172,10 @@ class PlaybackService : MediaSessionService() {
         if (!Settings.current.value.autoplay) return
         scope.launch {
             val watched = History.entries.value.mapTo(HashSet()) { it.video.id }
+            val hidden = Hidden.items.value
             val next = runCatching { YouTube.video(id).related }.getOrDefault(emptyList())
                 .filterIsInstance<VideoItem>()
-                .firstOrNull { !it.isLive && it.id !in watched && it.id != id }
+                .firstOrNull { !it.isLive && it.id !in watched && it.id != id && hidden.allows(it) }
             // Still at the end of the same video: the user may have replayed it or opened another meanwhile.
             if (next != null && player.playbackState == Player.STATE_ENDED && player.currentMediaItem?.mediaId == id) {
                 Autoplay.schedule(next, AUTOPLAY_DELAY_MS)

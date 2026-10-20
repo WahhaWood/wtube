@@ -134,6 +134,14 @@ class InnerTubeTest {
     }
 
     @Test
+    fun mostReplayedHeatmapInStartOrder() {
+        val heatmap = WatchParser.watch(fixture("watch_next.json")).heatmap
+        val expected = listOf(1f, 0.423f, 0.353f, 0.301f)
+        assertEquals(expected.size, heatmap.size)
+        expected.zip(heatmap).forEach { (e, a) -> assertEquals(e, a, 0.001f) }
+    }
+
+    @Test
     fun commentsCarryAccountActions() {
         val page = WatchParser.comments(fixture("comments_page.json"), timeAgo)
         assertEquals("create-params", page.createParams)

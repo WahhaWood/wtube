@@ -158,6 +158,65 @@
   "entityBatchUpdate": {
    "mutations": [
     {
+     "entityKey": "EgpIRUFUU0VFS0VSIJICKAE%3D",
+     "type": "ENTITY_MUTATION_TYPE_REPLACE",
+     "payload": {
+      "macroMarkersListEntity": {
+       "key": "EgpIRUFUU0VFS0VSIJICKAE%3D",
+       "externalVideoId": "dQw4w9WgXcQ",
+       "markersList": {
+        "markerType": "MARKER_TYPE_HEATMAP",
+        "markers": [
+         {
+          "startMillis": "4280",
+          "durationMillis": "2140",
+          "intensityScoreNormalized": 0.3533035491809836
+         },
+         {
+          "startMillis": "0",
+          "durationMillis": "2140",
+          "intensityScoreNormalized": 1
+         },
+         {
+          "startMillis": "6420",
+          "durationMillis": "2140",
+          "intensityScoreNormalized": 0.3007569525427257
+         },
+         {
+          "startMillis": "2140",
+          "durationMillis": "2140",
+          "intensityScoreNormalized": 0.4230315549340408
+         }
+        ],
+        "markersMetadata": {
+         "heatmapMetadata": {
+          "maxHeightDp": 40,
+          "minHeightDp": 4,
+          "showHideAnimationDurationMillis": 200
+         }
+        },
+        "markersDecoration": {
+         "timedMarkerDecorations": [
+          {
+           "visibleTimeRangeStartMillis": 0,
+           "visibleTimeRangeEndMillis": 6420,
+           "decorationTimeMillis": 2140,
+           "label": {
+            "runs": [
+             {
+              "text": "Most replayed"
+             }
+            ]
+           },
+           "icon": "UNKNOWN"
+          }
+         ]
+        }
+       }
+      }
+     }
+    },
+    {
      "entityKey": "EgtkUXc0dzlXZ1hjUSA-KAE%3D",
      "type": "ENTITY_MUTATION_TYPE_REPLACE",
      "payload": {

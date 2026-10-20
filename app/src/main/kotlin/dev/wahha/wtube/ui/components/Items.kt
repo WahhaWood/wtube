@@ -52,6 +52,7 @@ import androidx.compose.ui.unit.toSize
 import coil3.compose.AsyncImage
 import dev.wahha.wtube.R
 import dev.wahha.wtube.data.ChannelItem
+import dev.wahha.wtube.data.Hidden
 import dev.wahha.wtube.data.Item
 import dev.wahha.wtube.data.PlaylistItem
 import dev.wahha.wtube.data.VideoItem
@@ -65,6 +66,7 @@ import dev.wahha.wtube.player.PlayQueue
 import dev.wahha.wtube.ui.downloads.DownloadSheet
 import dev.wahha.wtube.ui.icon.AccountCircle
 import dev.wahha.wtube.ui.icon.AddToQueue
+import dev.wahha.wtube.ui.icon.Block
 import dev.wahha.wtube.ui.icon.Download
 import dev.wahha.wtube.ui.icon.MoreVert
 import dev.wahha.wtube.ui.icon.PlaylistAdd
@@ -72,6 +74,7 @@ import dev.wahha.wtube.ui.icon.PlaylistPlay
 import dev.wahha.wtube.ui.icon.QueuePlayNext
 import dev.wahha.wtube.ui.icon.Share
 import dev.wahha.wtube.ui.icon.Verified
+import dev.wahha.wtube.ui.icon.VisibilityOff
 import dev.wahha.wtube.ui.icon.WIcons
 import dev.wahha.wtube.ui.icon.WatchLater
 
@@ -159,7 +162,10 @@ fun VideoCard(video: VideoItem, onClick: (VideoOrigin?) -> Unit) {
     }
 }
 
-/** "⋮" on a video: the queue, the way to its channel when the card has no avatar, saving with an account, and sharing. */
+/**
+ * "⋮" on a video: the queue, the way to its channel, saving with an account, downloading, sharing, and
+ * keeping it or its channel out of recommendations.
+ */
 @Composable
 fun VideoMenu(video: VideoItem, modifier: Modifier = Modifier) {
     val nav = LocalNavigator.current
@@ -250,6 +256,27 @@ fun VideoMenu(video: VideoItem, modifier: Modifier = Modifier) {
                     shareVideo(context, video)
                 },
             )
+            DropdownMenuItem(
+                text = { Text(stringResource(R.string.item_not_interested)) },
+                leadingIcon = { Icon(WIcons.VisibilityOff, contentDescription = null) },
+                onClick = {
+                    open = false
+                    Hidden.hideVideo(video)
+                    Notices.show(R.string.hidden_video_done)
+                },
+            )
+            video.channelUrl?.let { url ->
+                DropdownMenuItem(
+                    text = { Text(stringResource(R.string.item_dont_recommend)) },
+                    leadingIcon = { Icon(WIcons.Block, contentDescription = null) },
+                    onClick = {
+                        open = false
+                        val name = video.channelName.orEmpty()
+                        Hidden.hideChannel(url, name, video.channelAvatar)
+                        Notices.show(R.string.hidden_channel_done, name)
+                    },
+                )
+            }
         }
     }
 }

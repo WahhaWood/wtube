@@ -67,6 +67,8 @@ class VideoDetails(
     val chapters: List<Chapter>,
     /** Storyboard sheets for previews while seeking, smallest frames first; empty for live streams. */
     val storyboard: List<Frameset>,
+    /** Caption tracks, one per language and kind: what the transcript is read from. */
+    val captions: List<CaptionTrack> = emptyList(),
 )
 
 class Chapter(val title: String, val startSeconds: Int, val thumbnail: String?)

@@ -14,8 +14,9 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import java.io.File
 
+/** [finished] once the video was played to (near) its end; rewatching does not take it back. */
 @Serializable
-data class HistoryEntry(val video: VideoItem, val watchedAt: Long, val positionMs: Long = 0)
+data class HistoryEntry(val video: VideoItem, val watchedAt: Long, val positionMs: Long = 0, val finished: Boolean = false)
 
 /**
  * Local watch history with resume positions, newest first, in one small JSON file. Account history
@@ -52,13 +53,13 @@ object History {
     }
 
     private fun recordNow(video: VideoItem) = change { list ->
-        val position = list.firstOrNull { it.video.id == video.id }?.positionMs ?: 0
-        (listOf(HistoryEntry(video, System.currentTimeMillis(), position)) + list.filter { it.video.id != video.id })
+        val before = list.firstOrNull { it.video.id == video.id }
+        (listOf(HistoryEntry(video, System.currentTimeMillis(), before?.positionMs ?: 0, before?.finished ?: false)) + list.filter { it.video.id != video.id })
             .take(MAX_ENTRIES)
     }
 
-    fun savePosition(id: String, positionMs: Long) = change { list ->
-        list.map { if (it.video.id == id) it.copy(positionMs = positionMs) else it }
+    fun savePosition(id: String, positionMs: Long, finished: Boolean = false) = change { list ->
+        list.map { if (it.video.id == id) it.copy(positionMs = positionMs, finished = it.finished || finished) else it }
     }
 
     fun positionOf(id: String): Long = state.value.firstOrNull { it.video.id == id }?.positionMs ?: 0

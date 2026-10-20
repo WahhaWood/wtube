@@ -53,6 +53,8 @@ data class AppSettings(
     val textSize: Int = 1,
     /** Black backgrounds instead of the theme's dark tint (OLED). */
     val pureBlack: Boolean = false,
+    /** Leave videos played to their end out of the subscriptions feed. */
+    val hideWatched: Boolean = false,
 )
 
 /** User settings in DataStore, mirrored into [current] so the player and UI read them synchronously. */
@@ -79,6 +81,7 @@ object Settings {
     val Font = intPreferencesKey("font")
     val TextSize = intPreferencesKey("text_size")
     val PureBlack = booleanPreferencesKey("pure_black")
+    val HideWatched = booleanPreferencesKey("hide_watched")
 
     // Before 0.3 metered networks had an on/off 480p cap instead of their own quality.
     private val MobileDataSaver = booleanPreferencesKey("mobile_data_saver")
@@ -133,6 +136,7 @@ object Settings {
             prefs[Font] = settings.font
             prefs[TextSize] = settings.textSize
             prefs[PureBlack] = settings.pureBlack
+            prefs[HideWatched] = settings.hideWatched
         }
     }
 
@@ -161,6 +165,7 @@ object Settings {
             font = this[Font] ?: defaults.font,
             textSize = this[TextSize] ?: defaults.textSize,
             pureBlack = this[PureBlack] ?: defaults.pureBlack,
+            hideWatched = this[HideWatched] ?: defaults.hideWatched,
         )
     }
 }
