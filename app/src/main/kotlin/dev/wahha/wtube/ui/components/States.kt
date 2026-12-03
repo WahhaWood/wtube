@@ -1,8 +1,5 @@
 package dev.wahha.wtube.ui.components
 
-import dev.wahha.wtube.data.MembersOnly
-import androidx.compose.runtime.LaunchedEffect
-import dev.wahha.wtube.data.ErrorLog
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -31,6 +28,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -49,7 +47,10 @@ import androidx.compose.ui.unit.dp
 import androidx.media3.common.PlaybackException
 import com.grack.nanojson.JsonParserException
 import dev.wahha.wtube.R
+import dev.wahha.wtube.data.ErrorLog
+import dev.wahha.wtube.data.MembersOnly
 import dev.wahha.wtube.data.account.SessionExpiredException
+import dev.wahha.wtube.data.errorDetail
 import dev.wahha.wtube.data.errorTag
 import dev.wahha.wtube.data.formatLoadedAt
 import dev.wahha.wtube.data.innertube.ActionRejectedException
@@ -58,8 +59,8 @@ import dev.wahha.wtube.data.innertube.InnerTubeHttpException
 import dev.wahha.wtube.ui.icon.Error
 import dev.wahha.wtube.ui.icon.WIcons
 import org.schabi.newpipe.extractor.exceptions.AgeRestrictedContentException
-import org.schabi.newpipe.extractor.exceptions.ExtractionException
 import org.schabi.newpipe.extractor.exceptions.ContentNotAvailableException
+import org.schabi.newpipe.extractor.exceptions.ExtractionException
 import org.schabi.newpipe.extractor.exceptions.GeographicRestrictionException
 import org.schabi.newpipe.extractor.exceptions.PaidContentException
 import org.schabi.newpipe.extractor.exceptions.PrivateContentException
@@ -97,15 +98,6 @@ fun errorMessage(error: Throwable): Int {
 
 /** The connection failed; an answer of YouTube's, even an HTTP error, is not that. */
 fun isNetworkError(error: Throwable): Boolean = errorMessage(error) == R.string.error_network
-
-/**
- * The technical reason behind [error] for a bug report: class and message of each wrapped cause. Our
- * exceptions never carry cookies, and OkHttp leaves the values of Cookie and Authorization out of its own.
- */
-fun errorDetail(error: Throwable): String =
-    errorTag(error) + " " + generateSequence(error) { it.cause }.take(3)
-        .joinToString(" ← ") { e -> e.javaClass.simpleName + (e.message?.let { ": $it" } ?: "") }
-        .take(300)
 
 @Composable
 fun ErrorState(error: Throwable, onRetry: () -> Unit, modifier: Modifier = Modifier) {

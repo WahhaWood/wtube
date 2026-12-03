@@ -11,10 +11,10 @@ import dev.wahha.wtube.data.Comment
 import dev.wahha.wtube.data.ErrorLog
 import dev.wahha.wtube.data.PageOf
 import dev.wahha.wtube.data.account.Account
+import dev.wahha.wtube.data.errorDetail
 import dev.wahha.wtube.data.innertube.Actions
 import dev.wahha.wtube.data.innertube.Feeds
 import dev.wahha.wtube.ui.components.PagedList
-import dev.wahha.wtube.ui.components.errorDetail
 import dev.wahha.wtube.ui.components.launchAction
 import kotlinx.coroutines.CoroutineScope
 import org.schabi.newpipe.extractor.Page

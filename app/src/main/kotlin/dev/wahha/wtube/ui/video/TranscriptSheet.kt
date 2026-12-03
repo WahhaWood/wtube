@@ -26,17 +26,18 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -51,6 +52,7 @@ import dev.wahha.wtube.data.Transcript
 import dev.wahha.wtube.data.TranscriptLine
 import dev.wahha.wtube.data.formatClock
 import dev.wahha.wtube.player.LocalPlayerState
+import dev.wahha.wtube.ui.components.AppSheet
 import dev.wahha.wtube.ui.components.ErrorState
 import dev.wahha.wtube.ui.components.systemBottom
 import dev.wahha.wtube.ui.icon.Close
@@ -83,11 +85,11 @@ fun TranscriptSheet(videoId: String, tracks: List<CaptionTrack>, onSeek: (Long) 
     }
     var query by rememberSaveable { mutableStateOf("") }
     val player = LocalPlayerState.current
-    // Only while this video is the one playing: another one's position means nothing here.
-    val position = if (player != null && player.mediaId == videoId) player.position else -1L
+    // Only while this video is the one playing: another one's position means nothing here. Read late, by
+    // the list, so the sheet itself does not recompose on every position tick.
+    val position = { if (player != null && player.mediaId == videoId) player.position else -1L }
 
-    ModalBottomSheet(onDismissRequest = onDismiss, containerColor = MaterialTheme.colorScheme.surfaceContainerLow) {
-        ImmersiveDialog()
+    AppSheet(onDismissRequest = onDismiss) {
         Row(Modifier.padding(start = 20.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(stringResource(R.string.video_transcript), style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f).padding(vertical = 8.dp))
             val current = track
@@ -122,10 +124,18 @@ fun TranscriptSheet(videoId: String, tracks: List<CaptionTrack>, onSeek: (Long) 
 }
 
 @Composable
-private fun TranscriptList(lines: List<TranscriptLine>, query: String, positionMs: Long, onPick: (TranscriptLine) -> Unit) {
+private fun TranscriptList(lines: List<TranscriptLine>, query: String, positionMs: () -> Long, onPick: (TranscriptLine) -> Unit) {
     val shown = remember(lines, query) { if (query.isEmpty()) lines else lines.filter { it.text.contains(query, ignoreCase = true) } }
     val searching = query.isNotEmpty()
-    val current = if (positionMs < 0) -1 else shown.indexOfLast { it.startMs <= positionMs }
+    // Recomposes when the line being said changes, not with every tick of the position.
+    val position by rememberUpdatedState(positionMs)
+    val currentLine by remember(shown) {
+        derivedStateOf {
+            val at = position()
+            if (at < 0) -1 else shown.indexOfLast { it.startMs <= at }
+        }
+    }
+    val current = currentLine
     val listState = rememberLazyListState()
     var follow by remember { mutableStateOf(true) }
     val dragged by listState.interactionSource.collectIsDraggedAsState()

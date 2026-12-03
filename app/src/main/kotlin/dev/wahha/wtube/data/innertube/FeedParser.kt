@@ -118,6 +118,10 @@ object FeedParser {
      * What the account may do to the playlist of a `VL…` browse response, or null when it is not the
      * account's to change: someone else's playlist and Liked come without the editable list renderer.
      */
+    /** The related videos beside a video, from its `next` response: only that column, not the comments or the end screen. */
+    fun related(next: JsonObject, timeAgoParser: TimeAgoParser?): FeedPage =
+        page(JsonObject().apply { put("contents", next.getObject("contents").getObject("twoColumnWatchNextResults").getObject("secondaryResults")) }, timeAgoParser)
+
     fun playlistEditing(response: JsonObject): PlaylistEditing? {
         val list = findFirst(response["contents"], "playlistVideoListRenderer") ?: return null
         val id = list.getString("playlistId")

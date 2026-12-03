@@ -14,10 +14,8 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -43,13 +41,13 @@ import dev.wahha.wtube.dpi.ProbeResult
 import dev.wahha.wtube.dpi.Strategies
 import dev.wahha.wtube.dpi.Strategy
 import dev.wahha.wtube.dpi.parseProxy
-import dev.wahha.wtube.ui.components.readableSide
+import dev.wahha.wtube.ui.components.AppSheet
 import dev.wahha.wtube.ui.components.LocalBottomInset
-import dev.wahha.wtube.ui.components.LocalNavigator
 import dev.wahha.wtube.ui.components.Notices
+import dev.wahha.wtube.ui.components.PageHeader
+import dev.wahha.wtube.ui.components.readableSide
 import dev.wahha.wtube.ui.components.systemBottom
 import dev.wahha.wtube.ui.components.systemTop
-import dev.wahha.wtube.ui.icon.ArrowBack
 import dev.wahha.wtube.ui.icon.Check
 import dev.wahha.wtube.ui.icon.WIcons
 import kotlinx.coroutines.launch
@@ -59,7 +57,6 @@ private enum class BypassDialog { Args, Proxy }
 /** Settings → Обход блокировок: the switch, what the bypass is doing, and ways to steer it. */
 @Composable
 fun BypassScreen() {
-    val nav = LocalNavigator.current
     val settings by Settings.current.collectAsStateWithLifecycle()
     val state by Dpi.state.collectAsStateWithLifecycle()
     val memory by Dpi.memory.collectAsStateWithLifecycle()
@@ -76,10 +73,7 @@ fun BypassScreen() {
         contentPadding = PaddingValues(start = readableSide(), top = systemTop(), end = readableSide(), bottom = systemBottom() + LocalBottomInset.current),
     ) {
         item {
-            Row(Modifier.padding(horizontal = 4.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = nav.back) { Icon(WIcons.ArrowBack, contentDescription = stringResource(R.string.back)) }
-                Text(stringResource(R.string.dpi_title), style = MaterialTheme.typography.headlineMedium)
-            }
+            PageHeader(stringResource(R.string.dpi_title))
         }
         item { SwitchRow(stringResource(R.string.dpi_switch), stringResource(R.string.dpi_switch_summary), settings.dpiBypass, Settings.DpiBypass) }
         if (!settings.dpiBypass) return@LazyColumn
@@ -91,15 +85,18 @@ fun BypassScreen() {
                 checked != null -> resultText(checked!!)
                 else -> stringResource(R.string.dpi_check_summary)
             }
-            ValueRow(stringResource(R.string.dpi_check), value, onClick = if (checking || state is DpiState.Testing) null else {
-                {
-                    checking = true
-                    scope.launch {
-                        checked = Dpi.checkNow()
-                        checking = false
+            ValueRow(
+                stringResource(R.string.dpi_check), value,
+                onClick = if (checking || state is DpiState.Testing) null else {
+                    {
+                        checking = true
+                        scope.launch {
+                            checked = Dpi.checkNow()
+                            checking = false
+                        }
                     }
-                }
-            })
+                },
+            )
         }
         val testing = state as? DpiState.Testing
         if (testing != null) {
@@ -218,7 +215,7 @@ private fun ManualSheet(
     onPick: (String) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    ModalBottomSheet(onDismissRequest = onDismiss, containerColor = MaterialTheme.colorScheme.surfaceContainerLow) {
+    AppSheet(onDismissRequest = onDismiss) {
         LazyColumn(Modifier.fillMaxHeight(0.85f), contentPadding = PaddingValues(bottom = 16.dp)) {
             item {
                 Column(Modifier.padding(horizontal = 24.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {

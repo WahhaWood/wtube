@@ -28,18 +28,21 @@ import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.layout.union
-import androidx.compose.foundation.layout.windowInsetsTopHeight
-import androidx.compose.foundation.layout.offset
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.layout.windowInsetsTopHeight
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -61,6 +64,7 @@ import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
@@ -84,10 +88,6 @@ import androidx.navigation.compose.rememberNavController
 import androidx.navigation.toRoute
 import com.kyant.backdrop.backdrops.LayerBackdrop
 import com.kyant.backdrop.backdrops.layerBackdrop
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.ui.platform.LocalContext
 import dev.wahha.wtube.BuildConfig
 import dev.wahha.wtube.R
 import dev.wahha.wtube.data.LinkTarget
@@ -99,16 +99,14 @@ import dev.wahha.wtube.player.rememberPlayerState
 import dev.wahha.wtube.ui.account.LoginScreen
 import dev.wahha.wtube.ui.channel.ChannelScreen
 import dev.wahha.wtube.ui.components.LocalBottomInset
-import dev.wahha.wtube.ui.components.LocalVideoCovering
-import dev.wahha.wtube.ui.icon.SwipeVertical
-import dev.wahha.wtube.ui.shorts.ShortsScreen
 import dev.wahha.wtube.ui.components.LocalNavigator
-import dev.wahha.wtube.ui.components.LocalWindowLayout
-import dev.wahha.wtube.ui.components.WindowLayout
 import dev.wahha.wtube.ui.components.LocalTabState
+import dev.wahha.wtube.ui.components.LocalVideoCovering
+import dev.wahha.wtube.ui.components.LocalWindowLayout
 import dev.wahha.wtube.ui.components.Navigator
 import dev.wahha.wtube.ui.components.Notices
 import dev.wahha.wtube.ui.components.TAB_RESET
+import dev.wahha.wtube.ui.components.WindowLayout
 import dev.wahha.wtube.ui.components.systemBottom
 import dev.wahha.wtube.ui.components.systemEnd
 import dev.wahha.wtube.ui.components.systemStart
@@ -128,24 +126,26 @@ import dev.wahha.wtube.ui.home.HomeScreen
 import dev.wahha.wtube.ui.icon.Home
 import dev.wahha.wtube.ui.icon.Search
 import dev.wahha.wtube.ui.icon.Subscriptions
+import dev.wahha.wtube.ui.icon.SwipeVertical
 import dev.wahha.wtube.ui.icon.VideoLibrary
 import dev.wahha.wtube.ui.icon.WIcons
 import dev.wahha.wtube.ui.library.HistoryScreen
-import dev.wahha.wtube.ui.library.StatsScreen
-import dev.wahha.wtube.ui.settings.BypassScreen
 import dev.wahha.wtube.ui.library.LibraryScreen
+import dev.wahha.wtube.ui.library.StatsScreen
 import dev.wahha.wtube.ui.playlist.PlaylistScreen
 import dev.wahha.wtube.ui.search.SearchScreen
+import dev.wahha.wtube.ui.settings.BypassScreen
 import dev.wahha.wtube.ui.settings.SettingsScreen
+import dev.wahha.wtube.ui.shorts.ShortsScreen
 import dev.wahha.wtube.ui.subscriptions.SubscriptionsScreen
 import dev.wahha.wtube.ui.theme.CoverAccent
 import dev.wahha.wtube.ui.video.MiniPlayerHeight
 import dev.wahha.wtube.ui.video.PlayerSheet
 import dev.wahha.wtube.ui.video.PlayerSheetState
 import dev.wahha.wtube.ui.video.VideoViewModel
-import kotlin.math.roundToInt
 import kotlinx.coroutines.launch
 import kotlinx.serialization.Serializable
+import kotlin.math.roundToInt
 
 @Serializable object Home
 @Serializable object Shorts
@@ -163,11 +163,14 @@ import kotlinx.serialization.Serializable
 @Serializable object StatsRoute
 @Serializable object BypassRoute
 
+// Every tab, Home first: the bar, the transitions and the back stack all go by this one list.
+private val Tabs: List<Any> = listOf(Home, Shorts, Subscriptions, Search, Library)
+
 // The bar's tabs; Search is its own glass button beside the capsule, as in SimpMusic. Shorts only while the setting is on.
-private fun tabRoutes(shorts: Boolean): List<Any> = if (shorts) listOf(Home, Shorts, Subscriptions, Library) else listOf(Home, Subscriptions, Library)
+private fun tabRoutes(shorts: Boolean): List<Any> = Tabs.filter { it != Search && (shorts || it != Shorts) }
 
 // Reached from the bar: these swap with a fade-through, every other page slides in over them.
-private val TopLevelRoutes = listOf(Home::class, Shorts::class, Subscriptions::class, Search::class, Library::class)
+private val TopLevelRoutes = Tabs.map { it::class }
 
 private val BarEdgePadding = 16.dp
 private val SearchGap = 12.dp
@@ -225,6 +228,12 @@ fun WTubeApp(deepLink: LinkTarget? = null, onDeepLinkHandled: () -> Unit = {}) {
         fun leaveVideo() {
             if (video.id != null) sheet.collapse()
         }
+
+        // Pages that are one of a kind open once: a second tap does not stack another copy.
+        fun go(route: Any, single: Boolean = false) {
+            leaveVideo()
+            navController.navigate(route) { launchSingleTop = single }
+        }
         Navigator(
             showVideo = { id, from ->
                 if (from != null && !sheet.expanded) {
@@ -236,46 +245,19 @@ fun WTubeApp(deepLink: LinkTarget? = null, onDeepLinkHandled: () -> Unit = {}) {
                 }
                 video.open(id)
             },
-            openChannel = { url ->
-                leaveVideo()
-                navController.navigate(Channel(url))
-            },
-            openPlaylist = { url ->
-                leaveVideo()
-                navController.navigate(Playlist(url))
-            },
+            openChannel = { url -> go(Channel(url)) },
+            openPlaylist = { url -> go(Playlist(url)) },
             openSearch = {
                 leaveVideo()
                 navController.navigateToTab(Search)
             },
-            openSettings = {
-                leaveVideo()
-                navController.navigate(SettingsRoute) { launchSingleTop = true }
-            },
-            openLogin = {
-                leaveVideo()
-                navController.navigate(Login) { launchSingleTop = true }
-            },
-            openFeed = { browseId ->
-                leaveVideo()
-                navController.navigate(Feed(browseId))
-            },
-            openDownloads = {
-                leaveVideo()
-                navController.navigate(DownloadsRoute)
-            },
-            openHistory = {
-                leaveVideo()
-                navController.navigate(HistoryRoute)
-            },
-            openStats = {
-                leaveVideo()
-                navController.navigate(StatsRoute)
-            },
-            openBypass = {
-                leaveVideo()
-                navController.navigate(BypassRoute) { launchSingleTop = true }
-            },
+            openSettings = { go(SettingsRoute, single = true) },
+            openLogin = { go(Login, single = true) },
+            openFeed = { browseId -> go(Feed(browseId)) },
+            openDownloads = { go(DownloadsRoute, single = true) },
+            openHistory = { go(HistoryRoute, single = true) },
+            openStats = { go(StatsRoute, single = true) },
+            openBypass = { go(BypassRoute, single = true) },
             back = { navController.popBackStack() },
         )
     }
@@ -462,7 +444,7 @@ private fun NavController.navigateToTab(route: Any) = navigate(route) {
 // A tap on the open tab: a page opened inside it goes back to the tab first, the tab itself starts over.
 private fun NavController.selectTab(route: Any) {
     // Tabs replace each other above Home, so at most one of them is on the back stack.
-    val tab = listOf(Shorts, Subscriptions, Search, Library).firstNotNullOfOrNull { runCatching { getBackStackEntry(it) }.getOrNull() }
+    val tab = Tabs.drop(1).firstNotNullOfOrNull { runCatching { getBackStackEntry(it) }.getOrNull() }
         ?: getBackStackEntry(Home)
     when {
         !tab.destination.hasRoute(route::class) -> navigateToTab(route)

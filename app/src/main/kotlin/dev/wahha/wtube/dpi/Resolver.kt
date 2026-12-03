@@ -47,8 +47,10 @@ class Resolver(
         if (doh.isEmpty() && clock() >= dohDownUntil) dohDownUntil = clock() + DOH_DOWN_MS
         val sys = runCatching { system(key) }.getOrDefault(emptyList())
         if (noted.add(key) && (doh.isEmpty() || sys.isNotEmpty() && sys.none { it in doh })) {
-            note("dns $key: system ${sys.joinToString(",") { it.hostAddress.orEmpty() }.ifEmpty { "none" }}; " +
-                "doh ${doh.joinToString(",") { it.hostAddress.orEmpty() }.ifEmpty { "none" }}")
+            note(
+                "dns $key: system ${sys.joinToString(",") { it.hostAddress.orEmpty() }.ifEmpty { "none" }}; " +
+                    "doh ${doh.joinToString(",") { it.hostAddress.orEmpty() }.ifEmpty { "none" }}",
+            )
         }
         val all = ordered(doh + sys).take(MAX_ADDRESSES)
         if (all.isNotEmpty()) cache[key] = Entry(all, clock() + (if (doh.isEmpty()) FALLBACK_TTL_S else ttl) * 1000)

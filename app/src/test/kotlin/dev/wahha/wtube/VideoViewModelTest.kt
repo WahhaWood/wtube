@@ -1,13 +1,12 @@
 package dev.wahha.wtube
 
-import dev.wahha.wtube.data.MembersOnly
-import dev.wahha.wtube.data.innertube.WatchVideo
-import org.schabi.newpipe.extractor.exceptions.PaidContentException
 import dev.wahha.wtube.data.Comment
+import dev.wahha.wtube.data.MembersOnly
 import dev.wahha.wtube.data.PageOf
 import dev.wahha.wtube.data.VideoDetails
 import dev.wahha.wtube.data.VideoItem
 import dev.wahha.wtube.data.innertube.Watch
+import dev.wahha.wtube.data.innertube.WatchVideo
 import dev.wahha.wtube.ui.video.VideoSource
 import dev.wahha.wtube.ui.video.VideoViewModel
 import kotlinx.coroutines.CompletableDeferred
@@ -25,6 +24,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.schabi.newpipe.extractor.Page
+import org.schabi.newpipe.extractor.exceptions.PaidContentException
 import java.io.IOException
 
 /** Opening videos on the player sheet: what is fetched, when, and what the sheet is left showing. */

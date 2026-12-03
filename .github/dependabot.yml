@@ -1,0 +1,29 @@
+# Weekly bumps, grouped so one PR carries a family. Each one needs gradle/verification-metadata.xml regenerated
+# (see the build notes), so CI fails on a Gradle PR until that is pushed to its branch.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      actions:
+        patterns: ["*"]
+
+  - package-ecosystem: gradle
+    directory: /
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
+    ignore:
+      # A commit on the extractor's dev branch, moved by hand after the network smoke test; nanojson moves with it.
+      - dependency-name: "com.github.TeamNewPipe:*"
+    groups:
+      android-build:
+        patterns: ["com.android.*", "org.jetbrains.kotlin*", "androidx.baselineprofile*", "androidx.benchmark*", "com.diffplug.spotless*", "com.pinterest.ktlint*"]
+      androidx:
+        patterns: ["androidx.*"]
+      kotlinx:
+        patterns: ["org.jetbrains.kotlinx*"]
+      other:
+        patterns: ["*"]

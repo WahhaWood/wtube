@@ -1,10 +1,5 @@
 package dev.wahha.wtube.ui.subscriptions
 
-import androidx.compose.foundation.lazy.grid.items
-import androidx.compose.foundation.lazy.grid.rememberLazyGridState
-import dev.wahha.wtube.ui.components.FeedGrid
-import dev.wahha.wtube.ui.components.fullRow
-import dev.wahha.wtube.data.MembersOnly
 import android.util.Log
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -16,6 +11,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -48,6 +45,7 @@ import dev.wahha.wtube.data.FeedCache
 import dev.wahha.wtube.data.History
 import dev.wahha.wtube.data.Item
 import dev.wahha.wtube.data.ItemsPage
+import dev.wahha.wtube.data.MembersOnly
 import dev.wahha.wtube.data.Settings
 import dev.wahha.wtube.data.VideoItem
 import dev.wahha.wtube.data.account.Account
@@ -56,9 +54,9 @@ import dev.wahha.wtube.data.innertube.Feeds
 import dev.wahha.wtube.ui.account.ExpiredBanner
 import dev.wahha.wtube.ui.components.Avatar
 import dev.wahha.wtube.ui.components.ErrorState
+import dev.wahha.wtube.ui.components.FeedGrid
 import dev.wahha.wtube.ui.components.FeedSkeleton
 import dev.wahha.wtube.ui.components.FreshAtTopEffect
-import dev.wahha.wtube.ui.components.staleStrip
 import dev.wahha.wtube.ui.components.ItemView
 import dev.wahha.wtube.ui.components.ListFooter
 import dev.wahha.wtube.ui.components.LoadMoreEffect
@@ -68,6 +66,8 @@ import dev.wahha.wtube.ui.components.MessageState
 import dev.wahha.wtube.ui.components.PagedList
 import dev.wahha.wtube.ui.components.ScreenHeader
 import dev.wahha.wtube.ui.components.TabResetEffect
+import dev.wahha.wtube.ui.components.fullRow
+import dev.wahha.wtube.ui.components.staleStrip
 import dev.wahha.wtube.ui.components.systemBottom
 import dev.wahha.wtube.ui.components.systemTop
 import dev.wahha.wtube.ui.icon.AccountCircle
@@ -92,7 +92,7 @@ class SubscriptionsViewModel(
     private var channelsJob: Job? = null
 
     fun sync(session: Session?) {
-        val key = session?.takeUnless { it.expired }?.let { listOf(it.cookie, it.authUser, it.pageId) }
+        val key = session?.takeUnless { it.expired }?.stamp()
         if (key == loadedFor) return
         loadedFor = key
         channelsJob?.cancel()

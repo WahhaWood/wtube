@@ -19,7 +19,6 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -33,6 +32,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.wahha.wtube.R
 import dev.wahha.wtube.data.VideoItem
 import dev.wahha.wtube.player.PlayQueue
+import dev.wahha.wtube.ui.components.AppSheet
 import dev.wahha.wtube.ui.components.LocalNavigator
 import dev.wahha.wtube.ui.components.Thumbnail
 import dev.wahha.wtube.ui.components.rememberListReorder
@@ -58,7 +58,7 @@ fun QueueSheet(onDismiss: () -> Unit) {
         nav.openVideo(video.id)
     }
 
-    ModalBottomSheet(onDismissRequest = onDismiss, containerColor = MaterialTheme.colorScheme.surfaceContainerLow) {
+    AppSheet(onDismissRequest = onDismiss) {
         Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(
                 stringResource(R.string.queue_count, queue.size),

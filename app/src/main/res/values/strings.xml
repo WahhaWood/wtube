@@ -47,10 +47,7 @@
     <string name="channel">Канал</string>
     <string name="meta_separator" translatable="false">" · "</string>
 
-    <string name="video_related">Похожие видео</string>
-    <string name="video_description">Описание</string>
     <string name="video_share">Поделиться</string>
-    <string name="video_open_youtube">Открыть в YouTube</string>
     <string name="video_show_more">ещё</string>
     <string name="video_show_less">Свернуть</string>
     <string name="video_chapters">Главы</string>
@@ -122,7 +119,6 @@
     <string name="player_stats_buffer">Буфер</string>
     <string name="player_stats_bandwidth">Скорость сети</string>
     <string name="player_stats_kbps">%1$d кбит/с</string>
-    <string name="player_up_next">Далее</string>
     <string name="player_up_next_in">Через %1$d с</string>
     <string name="player_up_next_play">Смотреть</string>
     <string name="player_up_next_cancel">Отмена</string>
@@ -158,7 +154,6 @@
     <string name="subscriptions_empty">В подписках пока нет видео</string>
     <string name="subscriptions_channels_all">Все каналы</string>
 
-    <string name="library_youtube" translatable="false">YouTube</string>
     <string name="library_watch_later">Смотреть позже</string>
     <string name="library_liked">Понравившиеся</string>
     <string name="library_youtube_history">История YouTube</string>
@@ -295,7 +290,6 @@
     <string name="settings_extractor" translatable="false">NewPipeExtractor</string>
 
     <string name="retry">Повторить</string>
-    <string name="list_empty">Здесь пока пусто</string>
     <string name="search_voice">Голосовой поиск</string>
     <string name="search_voice_missing">На телефоне нет голосового ввода</string>
     <string name="search_history_remove">Удалить из истории</string>
@@ -409,7 +403,6 @@
     <string name="downloads_pause_all">Приостановить всё</string>
     <string name="downloads_continue_all">Продолжить всё</string>
     <string name="downloads_muxing">Склеиваем видео и звук…</string>
-    <string name="queue_title">Очередь</string>
     <string name="queue_count">Очередь · %1$d</string>
     <string name="queue_play_next">Воспроизвести далее</string>
     <string name="queue_add">Добавить в очередь</string>

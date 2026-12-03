@@ -1,6 +1,5 @@
 package dev.wahha.wtube.ui.components
 
-import dev.wahha.wtube.data.ErrorLog
 import android.util.Log
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyListState
@@ -16,10 +15,12 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import dev.wahha.wtube.data.Cached
+import dev.wahha.wtube.data.ErrorLog
 import dev.wahha.wtube.data.ListSlot
 import dev.wahha.wtube.data.MAX_CACHED_ITEMS
 import dev.wahha.wtube.data.PageOf
 import dev.wahha.wtube.data.account.SessionExpiredException
+import dev.wahha.wtube.data.errorDetail
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.filter

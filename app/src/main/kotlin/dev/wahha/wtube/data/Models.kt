@@ -153,3 +153,11 @@ sealed interface LinkTarget {
 }
 
 fun watchUrl(id: String) = "https://www.youtube.com/watch?v=$id"
+
+/** The list with the item of key [moved] taken out and put right above the one of key [before], or last if there is no such item. */
+internal fun <T> List<T>.movedBefore(key: (T) -> Any?, moved: Any?, before: Any?): List<T> {
+    val item = firstOrNull { key(it) == moved } ?: return this
+    val rest = filterNot { key(it) == moved }
+    val at = rest.indexOfFirst { key(it) == before }.takeIf { it >= 0 } ?: rest.size
+    return rest.take(at) + item + rest.drop(at)
+}

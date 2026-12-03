@@ -24,7 +24,6 @@ import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -37,24 +36,25 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.wahha.wtube.R
 import dev.wahha.wtube.data.Hidden
-import dev.wahha.wtube.data.SeenVideos
 import dev.wahha.wtube.data.History
 import dev.wahha.wtube.data.SearchHistory
+import dev.wahha.wtube.data.SeenVideos
 import dev.wahha.wtube.data.WatchStats
 import dev.wahha.wtube.data.account.Account
-import dev.wahha.wtube.player.PlayQueue
 import dev.wahha.wtube.data.account.Identity
 import dev.wahha.wtube.data.account.Session
 import dev.wahha.wtube.data.account.SignInException
 import dev.wahha.wtube.data.innertube.InnerTube
+import dev.wahha.wtube.player.PlayQueue
+import dev.wahha.wtube.ui.components.AppSheet
 import dev.wahha.wtube.ui.components.Avatar
 import dev.wahha.wtube.ui.components.LocalNavigator
 import dev.wahha.wtube.ui.components.actionScope
@@ -103,7 +103,7 @@ private fun AccountSheet(session: Session, onDismiss: () -> Unit) {
     var error by remember { mutableStateOf<Int?>(null) }
     var confirmSignOut by remember { mutableStateOf(false) }
 
-    ModalBottomSheet(onDismissRequest = onDismiss, containerColor = MaterialTheme.colorScheme.surfaceContainerLow) {
+    AppSheet(onDismissRequest = onDismiss) {
         // Scrolls: a long list of the account's channels must not push sign-out off the screen.
         Column(Modifier.verticalScroll(rememberScrollState()).navigationBarsPadding().padding(bottom = 16.dp)) {
             Row(

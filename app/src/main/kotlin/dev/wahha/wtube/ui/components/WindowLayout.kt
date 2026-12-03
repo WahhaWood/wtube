@@ -75,19 +75,19 @@ fun FeedGrid(
     val side = gridSide()
     val direction = LocalLayoutDirection.current
     CompositionLocalProvider(LocalInGrid provides layout.grid) {
-    LazyVerticalGrid(
-        columns = GridCells.Fixed(layout.columns),
-        modifier = modifier,
-        state = state,
-        contentPadding = PaddingValues(
-            start = contentPadding.calculateStartPadding(direction) + side,
-            end = contentPadding.calculateEndPadding(direction) + side,
-            top = contentPadding.calculateTopPadding(),
-            bottom = contentPadding.calculateBottomPadding(),
-        ),
-        horizontalArrangement = Arrangement.spacedBy(side),
-        content = content,
-    )
+        LazyVerticalGrid(
+            columns = GridCells.Fixed(layout.columns),
+            modifier = modifier,
+            state = state,
+            contentPadding = PaddingValues(
+                start = contentPadding.calculateStartPadding(direction) + side,
+                end = contentPadding.calculateEndPadding(direction) + side,
+                top = contentPadding.calculateTopPadding(),
+                bottom = contentPadding.calculateBottomPadding(),
+            ),
+            horizontalArrangement = Arrangement.spacedBy(side),
+            content = content,
+        )
     }
 }
 

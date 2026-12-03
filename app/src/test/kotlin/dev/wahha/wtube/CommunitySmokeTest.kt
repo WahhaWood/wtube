@@ -3,9 +3,9 @@ package dev.wahha.wtube
 import dev.wahha.wtube.data.Dislikes
 import dev.wahha.wtube.data.SponsorBlock
 import kotlinx.coroutines.runBlocking
-import org.junit.experimental.categories.Category
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.junit.experimental.categories.Category
 
 @Category(Network::class)
 class CommunitySmokeTest {

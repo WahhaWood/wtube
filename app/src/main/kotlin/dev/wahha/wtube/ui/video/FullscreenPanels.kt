@@ -1,11 +1,5 @@
 package dev.wahha.wtube.ui.video
 
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import dev.wahha.wtube.data.MembersOnly
-import dev.wahha.wtube.data.Recommendations
-import dev.wahha.wtube.data.Settings
-import dev.wahha.wtube.data.Hidden
-import dev.wahha.wtube.data.WatchProgress
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideInVertically
@@ -55,11 +49,13 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.wahha.wtube.R
 import dev.wahha.wtube.data.VideoItem
 import dev.wahha.wtube.data.formatCompact
 import dev.wahha.wtube.ui.components.Thumbnail
 import dev.wahha.wtube.ui.components.VideoBadge
+import dev.wahha.wtube.ui.components.recommendedFilter
 import dev.wahha.wtube.ui.components.shareVideo
 import dev.wahha.wtube.ui.components.videoMeta
 import dev.wahha.wtube.ui.icon.Comment
@@ -186,11 +182,7 @@ private fun ChatPanel(vm: VideoViewModel, onClose: () -> Unit, modifier: Modifie
 /** YouTube's "more videos" shelf: related videos in a row at the bottom; a tap or a swipe down elsewhere closes it. */
 @Composable
 private fun MoreVideosShelf(vm: VideoViewModel, onClose: () -> Unit, onDrag: (Float) -> Unit, onDragEnd: (open: Boolean) -> Unit) {
-    val settings by Settings.current.collectAsStateWithLifecycle()
-    val hidden by Hidden.items.collectAsStateWithLifecycle()
-    val watched by WatchProgress.watched.collectAsStateWithLifecycle()
-    val videos = vm.details?.related.orEmpty().filterIsInstance<VideoItem>()
-        .filter { hidden.allows(it) && MembersOnly.inRecommendations(it, settings.membersOnly) && Recommendations.allows(it, settings, watched) }
+    val videos = vm.details?.related.orEmpty().filterIsInstance<VideoItem>().filter(recommendedFilter())
     val colors = MaterialTheme.colorScheme
     val threshold = with(LocalDensity.current) { 48.dp.toPx() }
     val range = with(LocalDensity.current) { 160.dp.toPx() }

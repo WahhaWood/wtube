@@ -16,9 +16,12 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.material3.Button
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -34,33 +37,30 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.wahha.wtube.R
-import androidx.compose.material3.Button
-import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.LocalContentColor
-import dev.wahha.wtube.player.PlayQueue
-import dev.wahha.wtube.ui.icon.PlayArrow
-import dev.wahha.wtube.ui.icon.Shuffle
 import dev.wahha.wtube.download.Download
 import dev.wahha.wtube.download.DownloadState
 import dev.wahha.wtube.download.Downloads
 import dev.wahha.wtube.download.arranged
 import dev.wahha.wtube.download.waitingInOrder
-import dev.wahha.wtube.ui.components.readableSide
+import dev.wahha.wtube.player.PlayQueue
+import dev.wahha.wtube.ui.components.ListReorder
 import dev.wahha.wtube.ui.components.LocalBottomInset
 import dev.wahha.wtube.ui.components.LocalNavigator
 import dev.wahha.wtube.ui.components.MessageState
+import dev.wahha.wtube.ui.components.PageHeader
 import dev.wahha.wtube.ui.components.Thumbnail
-import dev.wahha.wtube.ui.components.ListReorder
+import dev.wahha.wtube.ui.components.readableSide
 import dev.wahha.wtube.ui.components.rememberListReorder
-import dev.wahha.wtube.ui.icon.ArrowBack
+import dev.wahha.wtube.ui.components.systemBottom
+import dev.wahha.wtube.ui.components.systemTop
 import dev.wahha.wtube.ui.icon.Delete
 import dev.wahha.wtube.ui.icon.Download
 import dev.wahha.wtube.ui.icon.DragHandle
 import dev.wahha.wtube.ui.icon.Pause
+import dev.wahha.wtube.ui.icon.PlayArrow
 import dev.wahha.wtube.ui.icon.Refresh
+import dev.wahha.wtube.ui.icon.Shuffle
 import dev.wahha.wtube.ui.icon.WIcons
-import dev.wahha.wtube.ui.components.systemBottom
-import dev.wahha.wtube.ui.components.systemTop
 import java.io.File
 
 /** Everything saved or being saved: tap a finished one to watch it, also offline. What waits can be paused and put in order. */
@@ -90,9 +90,7 @@ fun DownloadsScreen() {
         ),
     ) {
         item {
-            Row(Modifier.fillMaxWidth().padding(start = 4.dp, end = 8.dp, top = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = nav.back) { Icon(WIcons.ArrowBack, contentDescription = stringResource(R.string.back)) }
-                Text(stringResource(R.string.downloads_title), style = MaterialTheme.typography.headlineMedium, modifier = Modifier.weight(1f))
+            PageHeader(stringResource(R.string.downloads_title)) {
                 if (downloads.any { it.state == DownloadState.RUNNING || it.state == DownloadState.QUEUED }) {
                     TextButton(onClick = Downloads::pauseAll) { Text(stringResource(R.string.downloads_pause_all)) }
                 } else if (downloads.any { it.state == DownloadState.PAUSED }) {
@@ -161,8 +159,10 @@ private fun DownloadRow(download: Download, onOpen: () -> Unit, modifier: Modifi
             Text(download.video.title, style = MaterialTheme.typography.bodyMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
             val kind = if (download.audioOnly) stringResource(R.string.downloads_audio) else stringResource(R.string.downloads_quality, download.quality)
             val fetched = if (download.total > 0) "${Formatter.formatShortFileSize(context, download.bytes)} / ${Formatter.formatShortFileSize(context, download.total)}" else null
+            // Asked of the disk once per finished file, not on every recomposition of the list.
+            val doneSize = if (download.state == DownloadState.DONE) remember(download.file) { File(download.file).length() } else 0L
             val status = when (download.state) {
-                DownloadState.DONE -> Formatter.formatShortFileSize(context, File(download.file).length())
+                DownloadState.DONE -> Formatter.formatShortFileSize(context, doneSize)
                 DownloadState.QUEUED -> stringResource(R.string.downloads_queued)
                 DownloadState.RUNNING -> fetched ?: stringResource(R.string.downloads_running)
                 DownloadState.PAUSED -> listOfNotNull(fetched, stringResource(R.string.downloads_on_pause)).joinToString(" · ")

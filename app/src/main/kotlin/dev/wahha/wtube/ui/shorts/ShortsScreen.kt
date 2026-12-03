@@ -27,7 +27,6 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -42,6 +41,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shadow
@@ -81,6 +81,7 @@ import dev.wahha.wtube.data.formatCompact
 import dev.wahha.wtube.data.innertube.LikeStatus
 import dev.wahha.wtube.data.innertube.ShortItem
 import dev.wahha.wtube.player.LocalPlayerState
+import dev.wahha.wtube.ui.components.AppSheet
 import dev.wahha.wtube.ui.components.Avatar
 import dev.wahha.wtube.ui.components.ErrorState
 import dev.wahha.wtube.ui.components.LocalBottomInset
@@ -121,6 +122,7 @@ import kotlin.math.abs
 
 private val ButtonSize = 48.dp
 private const val PROGRESS_TICK_MS = 100L
+private const val PAUSED_TICK_MS = 500L
 private val LOW_WINDOW = 480.dp
 
 /** Fixed: the glass sits over moving video, and sampling it every few seconds would only flicker. */
@@ -310,7 +312,8 @@ private fun ShortPageView(
             }
             // Left-handed: the buttons at the left edge, under the thumb.
             if (leftHanded) actions()
-            ShortInfo(page, onOpenDescription = { descriptionOpen = true }, modifier = Modifier.weight(1f))
+            // The info is empty until the details load: its own box keeps the width, or the buttons sit at the start.
+            Box(Modifier.weight(1f)) { ShortInfo(page, onOpenDescription = { descriptionOpen = true }) }
             if (!leftHanded) actions()
         }
         if (current && held) ShortProgress(player, Modifier.align(Alignment.BottomStart).padding(bottom = bottom))
@@ -327,7 +330,7 @@ private fun ShortPageView(
     if (commentsOpen) CommentsSheet(page.comments, onLink, onDismiss = { commentsOpen = false })
     if (descriptionOpen) {
         page.details?.let { details ->
-            ModalBottomSheet(onDismissRequest = { descriptionOpen = false }, containerColor = colors.surfaceContainerLow) {
+            AppSheet(onDismissRequest = { descriptionOpen = false }) {
                 Column(
                     Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(start = 20.dp, end = 20.dp, bottom = 24.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -508,13 +511,17 @@ private fun ShortProgress(player: Player, modifier: Modifier = Modifier) {
         while (true) {
             val duration = player.duration
             fraction = if (duration > 0) (player.currentPosition.toFloat() / duration).coerceIn(0f, 1f) else 0f
-            delay(PROGRESS_TICK_MS)
+            // Paused, the line stands still: no need to look ten times a second.
+            delay(if (player.isPlaying) PROGRESS_TICK_MS else PAUSED_TICK_MS)
         }
     }
     val colors = MaterialTheme.colorScheme
-    Box(modifier.fillMaxWidth().height(2.dp).background(colors.onSurface.copy(alpha = 0.2f))) {
-        Box(Modifier.fillMaxHeight().fillMaxWidth(fraction).background(colors.primary))
-    }
+    // Drawn, not laid out: the line moves every tick without recomposing the page.
+    Box(
+        modifier.fillMaxWidth().height(2.dp).background(colors.onSurface.copy(alpha = 0.2f)).drawBehind {
+            drawRect(colors.primary, size = size.copy(width = size.width * fraction))
+        },
+    )
 }
 
 /** Text over a moving picture keeps a soft shadow, so light frames do not swallow it. */

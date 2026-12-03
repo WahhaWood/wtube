@@ -14,15 +14,10 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.media3.common.C
-import dev.wahha.wtube.download.AudioChoice
-import dev.wahha.wtube.player.LocalPlayerState
-import org.schabi.newpipe.extractor.stream.AudioTrackType
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -35,17 +30,22 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import androidx.media3.common.C
 import dev.wahha.wtube.R
 import dev.wahha.wtube.data.VideoItem
 import dev.wahha.wtube.data.YouTube
+import dev.wahha.wtube.download.AudioChoice
 import dev.wahha.wtube.download.DownloadOption
 import dev.wahha.wtube.download.Downloads
 import dev.wahha.wtube.download.downloadOptions
+import dev.wahha.wtube.player.LocalPlayerState
+import dev.wahha.wtube.ui.components.AppSheet
 import dev.wahha.wtube.ui.components.Notices
 import dev.wahha.wtube.ui.components.errorMessage
 import dev.wahha.wtube.ui.icon.Audiotrack
 import dev.wahha.wtube.ui.icon.Download
 import dev.wahha.wtube.ui.icon.WIcons
+import org.schabi.newpipe.extractor.stream.AudioTrackType
 
 /** The audio track selected in the player right now, if it is playing [videoId]: the download keeps that dub. */
 @Composable
@@ -84,7 +84,7 @@ fun DownloadSheet(video: VideoItem, onDismiss: () -> Unit) {
     // The progress notification needs the permission on Android 13+; the download runs either way.
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { picked?.let(::start) }
 
-    ModalBottomSheet(onDismissRequest = onDismiss, containerColor = MaterialTheme.colorScheme.surfaceContainerLow) {
+    AppSheet(onDismissRequest = onDismiss) {
         Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom = 16.dp)) {
             Text(stringResource(R.string.downloads_pick), style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp))
             val list = options
@@ -132,7 +132,7 @@ fun PlaylistDownloadSheet(onPick: (Boolean, Int) -> Unit, onDismiss: () -> Unit)
         onDismiss()
     }
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { picked?.let(::start) }
-    ModalBottomSheet(onDismissRequest = onDismiss, containerColor = MaterialTheme.colorScheme.surfaceContainerLow) {
+    AppSheet(onDismissRequest = onDismiss) {
         Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom = 16.dp)) {
             Text(stringResource(R.string.downloads_playlist), style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp))
             Text(

@@ -112,7 +112,7 @@ class Relay(
             .joinToString(", ") { "${it.key.removePrefix("b:")} ${it.value[0]} ok ${it.value[1]} failed" }
         val median = synchronized(firstByteMs) { firstByteMs.sorted().let { if (it.isEmpty()) 0 else it[it.size / 2] } }
         val text = "$perBackend; $races connections, ${counter("retried")} needed another try, ${counter("nothing")} got nothing; " +
-            "first byte ${median} ms"
+            "first byte $median ms"
         if (reset) {
             counters.clear()
             synchronized(firstByteMs) { firstByteMs.clear() }

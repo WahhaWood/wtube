@@ -1,6 +1,5 @@
 package dev.wahha.wtube.dpi
 
-import dev.wahha.wtube.data.AppLanguage
 import android.Manifest
 import android.annotation.SuppressLint
 import android.app.NotificationChannel
@@ -21,16 +20,16 @@ import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import dev.wahha.wtube.MainActivity
 import dev.wahha.wtube.R
+import dev.wahha.wtube.data.AppLanguage
 import dev.wahha.wtube.data.ErrorLog
 import dev.wahha.wtube.data.Http
 import dev.wahha.wtube.data.Settings
 import dev.wahha.wtube.data.YouTube
-import okhttp3.EventListener
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.currentCoroutineContext
@@ -49,33 +48,13 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import okhttp3.EventListener
 import java.io.IOException
 import java.net.Inet6Address
 import java.net.Proxy
 import java.security.MessageDigest
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
-
-/** What the bypass is doing, for Settings and the log. */
-sealed interface DpiState {
-    data object Off : DpiState
-
-    /** Starting the proxy, or waiting for a network. */
-    data object Starting : DpiState
-
-    data class Testing(val done: Int, val total: Int) : DpiState
-
-    /** YouTube goes through byedpi with [strategy] (a preset id or [Dpi.CUSTOM]). */
-    data class Running(val strategy: String) : DpiState
-
-    data object NotNeeded : DpiState
-    data object CustomProxy : DpiState
-    data object NoStrategy : DpiState
-    data object EngineFailed : DpiState
-
-    /** The user stopped a search; nothing is tried in this network until they ask again. */
-    data object Cancelled : DpiState
-}
 
 /**
  * The YouTube blocking bypass: byedpi as a local SOCKS5 proxy in a process of its own ([DpiService]), which
@@ -403,14 +382,14 @@ object Dpi {
         val outcome = probeLock.withLock {
             try {
                 withContext(Dispatchers.IO) { ProbeRelays(probes.size) }.use { relays ->
-                StrategySearch(probes, loggedProbe(stream), relays::proxyOf, ::engineFailed).run(
-                    candidates,
-                    onProgress = { done, total -> mutableState.value = DpiState.Testing(done, total) },
-                    onResult = { strategy, result ->
-                        results[strategy.id] = result
-                        log("  ${strategy.id}: ${result.summary()}")
-                    },
-                )
+                    StrategySearch(probes, loggedProbe(stream), relays::proxyOf, ::engineFailed).run(
+                        candidates,
+                        onProgress = { done, total -> mutableState.value = DpiState.Testing(done, total) },
+                        onResult = { strategy, result ->
+                            results[strategy.id] = result
+                            log("  ${strategy.id}: ${result.summary()}")
+                        },
+                    )
                 }
             } finally {
                 withContext(NonCancellable) { if (results.isNotEmpty()) store.saveResults(results) }
@@ -752,40 +731,4 @@ private class ProbeRelays(count: Int) : java.io.Closeable {
     }
 
     override fun close() = relays.forEach { it.close() }
-}
-
-/** Deaths of one byedpi process: restart it after each, unless it died [LIMIT] times within [WINDOW_MS]. */
-internal class Restarts {
-    private val recent = ArrayDeque<Long>()
-
-    /** Notes a death at [now]; false means give up. */
-    fun restartAfterDeath(now: Long): Boolean {
-        recent.addLast(now)
-        while (recent.isNotEmpty() && now - recent.first() > WINDOW_MS) recent.removeFirst()
-        return recent.size < LIMIT
-    }
-
-    fun clear() = recent.clear()
-
-    private companion object {
-        const val LIMIT = 3
-        const val WINDOW_MS = 60_000L
-    }
-}
-
-/**
- * Holds requests made right after launch until the bypass has its first route, at most [waitMs]. After one
- * timeout the wait is over for good: the route may never come (no network), and every request would
- * otherwise wait the full time again.
- */
-internal class FirstRoute(private val waitMs: Long) {
-    private val latch = CountDownLatch(1)
-    @Volatile private var gaveUp = false
-
-    fun arrived() = latch.countDown()
-
-    fun await() {
-        if (gaveUp) return
-        if (!latch.await(waitMs, TimeUnit.MILLISECONDS)) gaveUp = true
-    }
 }

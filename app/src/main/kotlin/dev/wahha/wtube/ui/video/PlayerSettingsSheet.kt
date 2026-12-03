@@ -2,22 +2,21 @@ package dev.wahha.wtube.ui.video
 
 import android.os.SystemClock
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -39,6 +38,7 @@ import androidx.media3.common.Player
 import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.TrackSelectionParameters
 import androidx.media3.common.Tracks
+import androidx.media3.common.util.UnstableApi
 import dev.wahha.wtube.R
 import dev.wahha.wtube.data.AppLocale
 import dev.wahha.wtube.data.Settings
@@ -47,6 +47,7 @@ import dev.wahha.wtube.player.SUBTITLE_AUTO
 import dev.wahha.wtube.player.SUBTITLE_TRANSLATED
 import dev.wahha.wtube.player.Sleep
 import dev.wahha.wtube.player.SleepTimer
+import dev.wahha.wtube.ui.components.AppSheet
 import dev.wahha.wtube.ui.icon.Add
 import dev.wahha.wtube.ui.icon.ArrowBack
 import dev.wahha.wtube.ui.icon.Audiotrack
@@ -79,6 +80,7 @@ private val SleepMinutes = listOf(15, 30, 45, 60, 90)
  * quality and audio track are overrides for this video only.
  */
 @OptIn(ExperimentalMaterial3Api::class)
+@androidx.annotation.OptIn(UnstableApi::class)
 @Composable
 internal fun PlayerSettingsSheet(player: Player, state: PlayerState, onStats: () -> Unit, onDismiss: () -> Unit) {
     var page by remember { mutableStateOf(SettingsPage.Main) }
@@ -100,8 +102,7 @@ internal fun PlayerSettingsSheet(player: Player, state: PlayerState, onStats: ()
         player.trackSelectionParameters = player.trackSelectionParameters.buildUpon().apply(change).build()
     }
 
-    ModalBottomSheet(onDismissRequest = onDismiss, containerColor = MaterialTheme.colorScheme.surfaceContainerLow) {
-        ImmersiveDialog()
+    AppSheet(onDismissRequest = onDismiss) {
         Column(Modifier.verticalScroll(rememberScrollState())) {
             when (page) {
                 SettingsPage.Main -> {

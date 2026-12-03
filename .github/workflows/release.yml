@@ -35,9 +35,13 @@ jobs:
           NAME=$(sed -n 's/.*versionName = "\(.*\)".*/\1/p' app/build.gradle.kts)
           CODE=$(sed -n 's/.*versionCode = \([0-9]*\).*/\1/p' app/build.gradle.kts)
           [ "$TAG" = "v$NAME" ] || { echo "Tag $TAG does not match versionName $NAME"; exit 1; }
-          PREV=$(git tag -l 'v*' --sort=-v:refname | grep -vx "$TAG" | head -n 1)
+          # The release this one follows in history, not the highest tag anywhere; none on the first release.
+          PREV=$(git describe --tags --abbrev=0 --match 'v*' "$TAG^" 2>/dev/null) || { echo "No earlier release"; exit 0; }
           PREV_CODE=$(git show "$PREV:app/build.gradle.kts" | sed -n 's/.*versionCode = \([0-9]*\).*/\1/p')
           [ "$CODE" -gt "$PREV_CODE" ] || { echo "versionCode $CODE is not above $PREV_CODE ($PREV)"; exit 1; }
+      # Before the key is on disk: the tests run code from the repository.
+      - name: Unit tests (offline)
+        run: ./gradlew testDebugUnitTest -Poffline
       - name: Signing key
         env:
           KEYSTORE_BASE64: ${{ secrets.WTUBE_KEYSTORE_BASE64 }}
@@ -47,10 +51,11 @@ jobs:
           mkdir -p ~/.gradle
           {
             echo "wtube.keystore=$RUNNER_TEMP/wtube-release.jks"
-            echo "wtube.keystore.password=$KEYSTORE_PASSWORD"
+            # .properties reads a backslash as an escape.
+            echo "wtube.keystore.password=${KEYSTORE_PASSWORD//\\/\\\\}"
           } >> ~/.gradle/gradle.properties
-      - name: Unit tests (offline) and release build
-        run: ./gradlew testDebugUnitTest assembleRelease -Poffline
+      - name: Release build
+        run: ./gradlew assembleRelease -Poffline
       - name: Check the signature
         run: |
           APK=app/build/outputs/apk/release/app-release.apk

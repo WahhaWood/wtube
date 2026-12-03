@@ -2,13 +2,13 @@ package dev.wahha.wtube
 
 import dev.wahha.wtube.download.AudioChoice
 import dev.wahha.wtube.download.bestAudio
-import java.util.Locale
 import org.junit.Assert.assertEquals
 import org.junit.Test
 import org.schabi.newpipe.extractor.services.youtube.ItagItem
 import org.schabi.newpipe.extractor.stream.AudioStream
 import org.schabi.newpipe.extractor.stream.AudioTrackType
 import org.schabi.newpipe.extractor.stream.DeliveryMethod
+import java.util.Locale
 
 class DownloadAudioTest {
     private fun audio(itag: Int, language: String, type: AudioTrackType, bitrate: Int = 128): AudioStream {

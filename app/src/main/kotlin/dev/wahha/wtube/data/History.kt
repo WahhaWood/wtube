@@ -4,6 +4,7 @@ import android.content.Context
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.getAndUpdate
 import kotlinx.coroutines.flow.update
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.builtins.ListSerializer
@@ -69,8 +70,9 @@ object History {
     /** The whole history at once (a restored backup). */
     fun replace(entries: List<HistoryEntry>) = change { entries.distinctBy { it.video.id }.take(MAX_ENTRIES) }
 
+    // No write when nothing changed: positions are saved every few seconds, also with history off.
     private fun change(transform: (List<HistoryEntry>) -> List<HistoryEntry>) {
-        state.update(transform)
-        disk.save()
+        val before = state.getAndUpdate(transform)
+        if (state.value !== before) disk.save()
     }
 }

@@ -7,18 +7,17 @@ import dev.wahha.wtube.data.VideoItem
 import dev.wahha.wtube.data.YouTube.toItems
 import dev.wahha.wtube.data.account.Cookies
 import dev.wahha.wtube.data.innertube.Channels
-import dev.wahha.wtube.data.innertube.countryName
-import java.util.Locale
 import dev.wahha.wtube.data.innertube.ChatAction
 import dev.wahha.wtube.data.innertube.ChatRole
 import dev.wahha.wtube.data.innertube.ChatRun
 import dev.wahha.wtube.data.innertube.FeedParser
-import dev.wahha.wtube.data.innertube.LiveChatParser
-import dev.wahha.wtube.data.innertube.ResumeMark
 import dev.wahha.wtube.data.innertube.LikeStatus
+import dev.wahha.wtube.data.innertube.LiveChatParser
 import dev.wahha.wtube.data.innertube.PlaylistOption
+import dev.wahha.wtube.data.innertube.ResumeMark
 import dev.wahha.wtube.data.innertube.VideoState
 import dev.wahha.wtube.data.innertube.WatchParser
+import dev.wahha.wtube.data.innertube.countryName
 import dev.wahha.wtube.player.WatchReporter
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -29,6 +28,7 @@ import org.junit.Test
 import org.schabi.newpipe.extractor.ServiceList
 import org.schabi.newpipe.extractor.localization.Localization
 import java.time.LocalDate
+import java.util.Locale
 
 /**
  * Sign-in cookies and parsing of InnerTube responses. The fixtures are anonymous responses of public
@@ -172,6 +172,15 @@ class InnerTubeTest {
         val watch = WatchParser.watch(fixture("watch_next.json"))
         assertEquals(VideoState(LikeStatus.LIKE, "UCuAXFkgsw1L7xaCfnd5JJOw", subscribed = true), watch.state)
         assertTrue(watch.commentsToken!!.isNotBlank())
+    }
+
+    @Test
+    fun relatedColumnFromAnonymousNext() {
+        val page = FeedParser.related(fixture("watch_next_related.json"), timeAgo)
+        val ids = page.items.map { it.url.substringAfter("v=") }
+        // The five lockups in order; the Shorts shelf above them is cut out.
+        assertEquals(listOf("vE57fPUAQh0", "VWpRmlKAIBE", "jWuEHJCYajE", "Lu76r0t06JQ", "q6qjQWJETVY"), ids)
+        assertTrue(page.items.all { it.name.isNotBlank() })
     }
 
     @Test

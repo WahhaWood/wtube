@@ -54,7 +54,7 @@ class ShortsViewModel : ViewModel() {
 
     /** The feed of the account [session] signed in, loaded again when the account changes. */
     fun sync(session: Session?) {
-        val key = session?.let { listOf(it.cookie, it.authUser, it.pageId, it.expired) }
+        val key = session?.stamp()
         if (key == loadedFor) return
         loadedFor = key
         reload()

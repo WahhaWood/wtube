@@ -10,13 +10,13 @@ import dev.wahha.wtube.data.innertube.FeedParser
 import dev.wahha.wtube.data.innertube.Feeds
 import dev.wahha.wtube.data.innertube.InnerTube
 import kotlinx.coroutines.runBlocking
-import org.junit.experimental.categories.Category
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
 import org.junit.Before
 import org.junit.Test
+import org.junit.experimental.categories.Category
 import org.schabi.newpipe.extractor.NewPipe
 import org.schabi.newpipe.extractor.ServiceList
 import java.io.File

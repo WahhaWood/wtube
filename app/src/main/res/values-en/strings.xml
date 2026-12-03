@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- English interface. Every string in values/ (Russian) needs its counterpart here: lint fails on a missing one. -->
-<resources>
+<resources xmlns:tools="http://schemas.android.com/tools">
     <string name="tab_home">Home</string>
     <string name="tab_subscriptions">Subscriptions</string>
     <string name="tab_search">Search</string>
@@ -39,10 +39,7 @@
     <string name="playlist">Playlist</string>
     <string name="channel">Channel</string>
 
-    <string name="video_related">Related videos</string>
-    <string name="video_description">Description</string>
     <string name="video_share">Share</string>
-    <string name="video_open_youtube">Open in YouTube</string>
     <string name="video_show_more">more</string>
     <string name="video_show_less">Show less</string>
     <string name="video_chapters">Chapters</string>
@@ -108,11 +105,10 @@
     <string name="player_stats_audio">Audio</string>
     <string name="player_stats_decoders">Decoders</string>
     <string name="player_stats_frames">Frames</string>
-    <string name="player_stats_frames_value">%1$d shown, %2$d dropped</string>
+    <string name="player_stats_frames_value" tools:ignore="PluralsCandidate">%1$d shown, %2$d dropped</string>
     <string name="player_stats_buffer">Buffer</string>
     <string name="player_stats_bandwidth">Network speed</string>
     <string name="player_stats_kbps">%1$d kbps</string>
-    <string name="player_up_next">Up next</string>
     <string name="player_up_next_in">In %1$d s</string>
     <string name="player_up_next_play">Play</string>
     <string name="player_up_next_cancel">Cancel</string>
@@ -283,7 +279,6 @@
     <string name="settings_version">Version</string>
 
     <string name="retry">Retry</string>
-    <string name="list_empty">Nothing here yet</string>
     <string name="search_voice">Voice search</string>
     <string name="search_voice_missing">This phone has no voice input</string>
     <string name="search_history_remove">Remove from history</string>
@@ -391,7 +386,6 @@
     <string name="downloads_pause_all">Pause all</string>
     <string name="downloads_continue_all">Continue all</string>
     <string name="downloads_muxing">Joining video and sound…</string>
-    <string name="queue_title">Queue</string>
     <string name="queue_count">Queue · %1$d</string>
     <string name="queue_play_next">Play next</string>
     <string name="queue_add">Add to queue</string>

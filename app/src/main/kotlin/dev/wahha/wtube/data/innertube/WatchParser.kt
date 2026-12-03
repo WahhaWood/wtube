@@ -145,8 +145,10 @@ object WatchParser {
                 }
                 val thread = item.getObject("commentThreadRenderer")
                 // A thread holds its comment one level deeper; a page of replies lists the comments themselves.
-                (thread.getObject("commentViewModel").getObject("commentViewModel").takeIf { it.isNotEmpty() }
-                    ?: item.getObject("commentViewModel").takeIf { it.isNotEmpty() })
+                (
+                    thread.getObject("commentViewModel").getObject("commentViewModel").takeIf { it.isNotEmpty() }
+                        ?: item.getObject("commentViewModel").takeIf { it.isNotEmpty() }
+                    )
                     ?.let { comment(it, entities, timeAgoParser, thread.getObject("replies").takeIf { r -> r.isNotEmpty() }?.let(::continuationToken)) }
                     ?.let(comments::add)
                 // Inside a thread every continuation loads its replies; only a top-level one is the next page.

@@ -1,20 +1,12 @@
 package dev.wahha.wtube.ui.feed
 
-import androidx.compose.foundation.lazy.grid.items
-import androidx.compose.foundation.lazy.grid.rememberLazyGridState
-import dev.wahha.wtube.ui.components.FeedGrid
-import dev.wahha.wtube.ui.components.fullRow
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
@@ -24,27 +16,28 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import dev.wahha.wtube.R
 import dev.wahha.wtube.data.FeedCache
 import dev.wahha.wtube.data.Item
+import dev.wahha.wtube.data.ItemsPage
+import dev.wahha.wtube.data.PlaylistItem
+import dev.wahha.wtube.data.innertube.Actions
 import dev.wahha.wtube.data.innertube.Feeds
 import dev.wahha.wtube.ui.account.ExpiredBanner
 import dev.wahha.wtube.ui.components.ErrorState
+import dev.wahha.wtube.ui.components.FeedGrid
 import dev.wahha.wtube.ui.components.FeedSkeleton
 import dev.wahha.wtube.ui.components.FreshAtTopEffect
-import dev.wahha.wtube.ui.components.staleStrip
 import dev.wahha.wtube.ui.components.ItemView
 import dev.wahha.wtube.ui.components.ListFooter
 import dev.wahha.wtube.ui.components.LoadMoreEffect
 import dev.wahha.wtube.ui.components.LocalBottomInset
-import dev.wahha.wtube.ui.components.LocalNavigator
 import dev.wahha.wtube.ui.components.MessageState
+import dev.wahha.wtube.ui.components.PageHeader
 import dev.wahha.wtube.ui.components.PagedList
+import dev.wahha.wtube.ui.components.fullRow
+import dev.wahha.wtube.ui.components.staleStrip
 import dev.wahha.wtube.ui.components.systemBottom
 import dev.wahha.wtube.ui.components.systemTop
-import dev.wahha.wtube.ui.icon.ArrowBack
 import dev.wahha.wtube.ui.icon.History
 import dev.wahha.wtube.ui.icon.WIcons
-import dev.wahha.wtube.data.innertube.Actions
-import dev.wahha.wtube.data.PlaylistItem
-import dev.wahha.wtube.data.ItemsPage
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
 
@@ -69,7 +62,6 @@ class FeedViewModel(browseId: String) : ViewModel() {
 fun FeedScreen(browseId: String) {
     val vm: FeedViewModel = viewModel(key = browseId) { FeedViewModel(browseId) }
     val list = vm.list
-    val nav = LocalNavigator.current
     val listState = rememberLazyGridState()
     LoadMoreEffect(listState) { list.loadMore() }
     FreshAtTopEffect(list, listState)
@@ -89,10 +81,7 @@ fun FeedScreen(browseId: String) {
         ),
     ) {
         fullRow(key = "header") {
-            Row(Modifier.padding(horizontal = 4.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = nav.back) { Icon(WIcons.ArrowBack, contentDescription = stringResource(R.string.back)) }
-                Text(stringResource(title), style = MaterialTheme.typography.headlineMedium)
-            }
+            PageHeader(stringResource(title))
         }
         fullRow(key = "expired") { ExpiredBanner(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) }
         when {

@@ -3,12 +3,12 @@ package dev.wahha.wtube
 import com.grack.nanojson.JsonObject
 import com.grack.nanojson.JsonParser
 import dev.wahha.wtube.data.AppSettings
+import dev.wahha.wtube.data.HiddenItems
 import dev.wahha.wtube.data.Item
 import dev.wahha.wtube.data.MembersOnly
 import dev.wahha.wtube.data.VideoItem
 import dev.wahha.wtube.data.YouTube
 import dev.wahha.wtube.data.YouTube.toItems
-import dev.wahha.wtube.data.HiddenItems
 import dev.wahha.wtube.data.innertube.Channels
 import dev.wahha.wtube.data.innertube.ChipKind
 import dev.wahha.wtube.data.innertube.FeedParser

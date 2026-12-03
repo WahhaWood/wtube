@@ -16,9 +16,9 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -44,9 +44,11 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -91,7 +93,7 @@ internal fun BoxScope.SubtitleOverlay(cues: List<Cue>, settings: AppSettings, ra
     val colors = MaterialTheme.colorScheme
     BoxWithConstraints(Modifier.matchParentSize().padding(horizontal = 24.dp), contentAlignment = Alignment.BottomCenter) {
         val density = LocalDensity.current
-        val scale = Settings.SubtitleScales[settings.subtitleSize]
+        val scale = Settings.SubtitleScales[settings.subtitleSize.coerceIn(Settings.SubtitleScales.indices)]
         val size = with(density) { (maxHeight * 0.06f * scale).coerceIn(10.dp, 48.dp).toSp() }
         val style = TextStyle(
             color = colors.onSurface,
@@ -151,9 +153,14 @@ internal fun StatsOverlay(connection: PlayerConnection, onClose: () -> Unit, mod
         }
     }
     val colors = MaterialTheme.colorScheme
-    val style = TextStyle(fontFamily = FontFamily.Monospace, fontSize = 10.sp, lineHeight = 13.sp, color = colors.onSurface)
-    val context = LocalContext.current
-    val kbps = { bits: Number -> context.getString(R.string.player_stats_kbps, (bits.toLong() / 1000).toInt()) }
+    // The theme's smallest style, smaller still and monospaced: many rows over the video, yet it follows the text size setting.
+    val small = MaterialTheme.typography.labelSmall
+    val style = small.copy(
+        fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Normal, color = colors.onSurface,
+        fontSize = small.fontSize * 0.8f, lineHeight = small.fontSize * 1.05f,
+    )
+    val resources = LocalResources.current
+    val kbps = { bits: Number -> resources.getString(R.string.player_stats_kbps, (bits.toLong() / 1000).toInt()) }
     val rows = listOfNotNull(
         "id" to stats.getString(PlaybackService.STAT_VIDEO_ID),
         stringResource(R.string.player_stats_video) to stats.getString(PlaybackService.STAT_VIDEO)?.let {

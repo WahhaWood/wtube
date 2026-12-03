@@ -3,11 +3,11 @@ package dev.wahha.wtube.data.account
 import android.content.Context
 import android.util.Log
 import androidx.datastore.core.DataStore
+import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.edit
-import androidx.datastore.preferences.core.stringPreferencesKey
-import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
 import androidx.datastore.preferences.core.emptyPreferences
+import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import dev.wahha.wtube.data.innertube.InnerTube
 import kotlinx.coroutines.CoroutineScope
@@ -37,7 +37,10 @@ data class Session(
     val avatar: String? = null,
     /** Google stopped accepting the cookies: feeds go back to local ones until the user signs in again. */
     val expired: Boolean = false,
-)
+) {
+    /** What makes it another feed: who is signed in and acted as, not the name and picture that change on their own. Holds the cookies: never log it. */
+    fun stamp(): List<Any?> = listOf(cookie, authUser, pageId, expired)
+}
 
 /** One identity the cookies can act as: the Google accounts in the session and their brand channels. */
 data class Identity(

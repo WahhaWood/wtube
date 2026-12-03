@@ -12,4 +12,19 @@ plugins {
     alias(libs.plugins.baselineprofile) apply false
     alias(libs.plugins.kotlin.compose) apply false
     alias(libs.plugins.kotlin.serialization) apply false
+    alias(libs.plugins.spotless)
+}
+
+// ktlint with the rules in .editorconfig: checks the style the code already has, it is not a reformat.
+spotless {
+    kotlin {
+        target("app/src/**/*.kt", "baselineprofile/src/**/*.kt")
+        // Generated icons (WIcons.kt says how) keep the generator's layout.
+        targetExclude("app/src/main/kotlin/dev/wahha/wtube/ui/icon/**")
+        ktlint(libs.versions.ktlint.get())
+    }
+    kotlinGradle {
+        target("*.gradle.kts", "app/*.gradle.kts", "baselineprofile/*.gradle.kts")
+        ktlint(libs.versions.ktlint.get())
+    }
 }

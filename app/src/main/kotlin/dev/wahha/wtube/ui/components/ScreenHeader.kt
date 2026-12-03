@@ -4,6 +4,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.requiredSize
@@ -24,6 +25,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import dev.wahha.wtube.R
 import dev.wahha.wtube.ui.account.AccountButton
+import dev.wahha.wtube.ui.icon.ArrowBack
 import dev.wahha.wtube.ui.icon.Settings
 import dev.wahha.wtube.ui.icon.WIcons
 
@@ -42,6 +44,17 @@ fun ScreenHeader(title: String, leading: @Composable () -> Unit = {}) {
         IconButton(onClick = nav.openSettings, modifier = Modifier.testTag("open_settings")) {
             Icon(WIcons.Settings, contentDescription = stringResource(R.string.settings), tint = MaterialTheme.colorScheme.onSurface)
         }
+    }
+}
+
+/** Title row of a page opened from somewhere else: back, the title, then the page's own [actions]. */
+@Composable
+fun PageHeader(title: String, actions: @Composable RowScope.() -> Unit = {}) {
+    val nav = LocalNavigator.current
+    Row(Modifier.fillMaxWidth().padding(4.dp), verticalAlignment = Alignment.CenterVertically) {
+        IconButton(onClick = nav.back) { Icon(WIcons.ArrowBack, contentDescription = stringResource(R.string.back)) }
+        Text(title, style = MaterialTheme.typography.headlineMedium, modifier = Modifier.weight(1f))
+        actions()
     }
 }
 

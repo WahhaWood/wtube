@@ -1,6 +1,5 @@
 package dev.wahha.wtube.ui.components
 
-import dev.wahha.wtube.ui.video.ImmersiveDialog
 import androidx.annotation.StringRes
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -23,7 +22,6 @@ import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
@@ -45,6 +43,7 @@ import dev.wahha.wtube.data.innertube.Actions
 import dev.wahha.wtube.data.innertube.PlaylistOption
 import dev.wahha.wtube.ui.icon.Add
 import dev.wahha.wtube.ui.icon.WIcons
+import dev.wahha.wtube.ui.video.ImmersiveDialog
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -124,8 +123,7 @@ fun SaveSheet(videoId: String, onDismiss: () -> Unit) {
     }
     LaunchedEffect(videoId) { load() }
 
-    ModalBottomSheet(onDismissRequest = onDismiss, containerColor = MaterialTheme.colorScheme.surfaceContainerLow) {
-        ImmersiveDialog()
+    AppSheet(onDismissRequest = onDismiss) {
         Text(
             stringResource(R.string.save_title),
             style = MaterialTheme.typography.titleMedium,

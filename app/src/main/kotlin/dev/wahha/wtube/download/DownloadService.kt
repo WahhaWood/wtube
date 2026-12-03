@@ -1,7 +1,5 @@
 package dev.wahha.wtube.download
 
-import dev.wahha.wtube.data.AppLanguage
-import dev.wahha.wtube.data.ErrorLog
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -20,37 +18,39 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import dev.wahha.wtube.MainActivity
 import dev.wahha.wtube.R
+import dev.wahha.wtube.data.AppLanguage
+import dev.wahha.wtube.data.ErrorLog
 import dev.wahha.wtube.data.Http
 import dev.wahha.wtube.data.StreamServers
 import dev.wahha.wtube.data.YouTube
+import dev.wahha.wtube.data.errorDetail
 import dev.wahha.wtube.player.VideoCodec
-import dev.wahha.wtube.player.sameLanguage
 import dev.wahha.wtube.player.YoutubeRequests
-import dev.wahha.wtube.ui.components.errorDetail
+import dev.wahha.wtube.player.sameLanguage
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.cancelChildren
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import org.schabi.newpipe.extractor.MediaFormat as StreamFormat
+import okhttp3.Call
+import okhttp3.Request
+import okhttp3.Response
 import org.schabi.newpipe.extractor.stream.AudioStream
 import org.schabi.newpipe.extractor.stream.AudioTrackType
 import org.schabi.newpipe.extractor.stream.DeliveryMethod
 import org.schabi.newpipe.extractor.stream.StreamInfo
 import org.schabi.newpipe.extractor.stream.VideoStream
-import okhttp3.Call
-import okhttp3.Request
-import okhttp3.Response
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
 import java.nio.ByteBuffer
+import org.schabi.newpipe.extractor.MediaFormat as StreamFormat
 
 /** A choice in the download sheet: the video at [height] (H.264 + AAC in MP4), or its sound alone; [bytes] approximate. */
 data class DownloadOption(val audioOnly: Boolean, val height: Int, val bytes: Long)
@@ -107,6 +107,22 @@ class DownloadService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var running = false
     private val notifications by lazy { getSystemService(NotificationManager::class.java) }
+
+    // Made once: the progress notification is rebuilt every few megabytes.
+    private val channel by lazy {
+        notifications.createNotificationChannel(
+            NotificationChannel(CHANNEL, strings.getString(R.string.downloads_title), NotificationManager.IMPORTANCE_LOW),
+        )
+        CHANNEL
+    }
+    private val openApp by lazy {
+        PendingIntent.getActivity(
+            this, 0, Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP), PendingIntent.FLAG_IMMUTABLE,
+        )
+    }
+    private val pause by lazy {
+        PendingIntent.getForegroundService(this, 2, Intent(this, DownloadService::class.java).setAction(ACTION_PAUSE), PendingIntent.FLAG_IMMUTABLE)
+    }
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -254,20 +270,9 @@ class DownloadService : Service() {
     }
 
     private fun notification(download: Download?, total: Long, bytes: Long): Notification {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            notifications.createNotificationChannel(
-                NotificationChannel(CHANNEL, strings.getString(R.string.downloads_title), NotificationManager.IMPORTANCE_LOW),
-            )
-        }
-        val openApp = PendingIntent.getActivity(
-            this, 0, Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP), PendingIntent.FLAG_IMMUTABLE,
-        )
-        val builder = NotificationCompat.Builder(this, CHANNEL)
+        val builder = NotificationCompat.Builder(this, channel)
         // Not while muxing: that step is not interrupted.
         if (download != null && total > 0) {
-            val pause = PendingIntent.getForegroundService(
-                this, 2, Intent(this, DownloadService::class.java).setAction(ACTION_PAUSE), PendingIntent.FLAG_IMMUTABLE,
-            )
             builder.addAction(0, strings.getString(R.string.downloads_pause), pause)
         }
         return builder

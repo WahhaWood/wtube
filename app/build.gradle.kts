@@ -73,6 +73,10 @@ android {
     // Findings that existed when lint joined CI; new ones fail the build.
     lint {
         baseline = file("lint-baseline.xml")
+        // API misuse crashes on devices lint did not see: never a warning.
+        error += setOf("NewApi", "UnsafeOptInUsageError", "InlinedApi")
+        // Version bumps come from Dependabot; UseKtx is style only.
+        disable += setOf("AndroidGradlePluginVersion", "GradleDependency", "NewerVersionAvailable", "UseKtx")
     }
 
     // The license texts live in docs/licenses; the app shows them under Settings > About.
@@ -96,6 +100,8 @@ android {
 // and the run uninstalls the app afterwards along with its history and login.
 androidComponents {
     onVariants(selector().withBuildType("nonMinifiedRelease")) { it.applicationId.set("dev.wahha.wtube.bp") }
+    // The benchmark build too: under the release id, installBenchmarkRelease replaced the user's app.
+    onVariants(selector().withBuildType("benchmarkRelease")) { it.applicationId.set("dev.wahha.wtube.bp") }
 }
 
 dependencies {

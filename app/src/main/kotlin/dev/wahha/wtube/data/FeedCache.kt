@@ -1,5 +1,6 @@
 package dev.wahha.wtube.data
 
+import android.annotation.SuppressLint
 import android.content.Context
 import android.net.ConnectivityManager
 import android.util.Log
@@ -105,6 +106,7 @@ private const val ROWS_WITH_PICTURES = 30
  * asks for nothing itself. Lives in [Context.getFilesDir], outside [Backup]; each account has its own folder,
  * named by a hash, and leaving an account removes it.
  */
+@SuppressLint("StaticFieldLeak") // holds the Application only
 object FeedCache {
     private const val HOME = "home"
     // One at a time, in order: a later write of a list always lands last, and a purge cannot meet a write.

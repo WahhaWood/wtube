@@ -1,13 +1,13 @@
 package dev.wahha.wtube.data.innertube
 
-import java.net.URLDecoder
-import java.util.Base64
-import dev.wahha.wtube.data.AppLocale
-import dev.wahha.wtube.data.MembersOnly
 import com.grack.nanojson.JsonObject
+import dev.wahha.wtube.data.AppLocale
 import dev.wahha.wtube.data.ItemsPage
+import dev.wahha.wtube.data.MembersOnly
 import dev.wahha.wtube.data.account.Account
+import java.net.URLDecoder
 import java.time.LocalDate
+import java.util.Base64
 import java.util.Locale
 
 /** A channel's About panel, in the language YouTube was asked in (see [dev.wahha.wtube.data.YouTubeLanguage]); numbers and dates are parsed out. */
@@ -177,10 +177,17 @@ object Channels {
  * are (YouTube and Java can name a country differently, and then it is still in the language it was asked in).
  */
 fun countryName(name: String, locale: Locale = AppLocale): String {
-    val code = Locale.getISOCountries().firstOrNull { code ->
-        NameLanguages.any { Locale("", code).getDisplayCountry(it).equals(name, ignoreCase = true) }
-    }
-    return code?.let { Locale("", it).getDisplayCountry(locale) } ?: name
+    val code = CountryCodes[name.lowercase(Locale.ROOT)]
+    return code?.let { Locale.Builder().setRegion(it).build().getDisplayCountry(locale) } ?: name
 }
 
-private val NameLanguages = listOf(Locale.ENGLISH, Locale("ru"))
+/** Country codes by their English and Russian names, lowercase: built once, not ~500 locales per channel. */
+private val CountryCodes: Map<String, String> by lazy {
+    val languages = listOf(Locale.ENGLISH, Locale.forLanguageTag("ru"))
+    buildMap {
+        for (code in Locale.getISOCountries()) {
+            val country = Locale.Builder().setRegion(code).build()
+            for (language in languages) putIfAbsent(country.getDisplayCountry(language).lowercase(Locale.ROOT), code)
+        }
+    }
+}

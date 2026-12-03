@@ -1,11 +1,9 @@
 package dev.wahha.wtube.player
 
-import dev.wahha.wtube.ui.components.errorDetail
 import android.app.PendingIntent
 import android.content.Context
-import dev.wahha.wtube.data.AppLocale
-import android.content.res.Configuration
 import android.content.Intent
+import android.content.res.Configuration
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
@@ -23,6 +21,7 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.common.util.ExperimentalApi
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.HttpDataSource
 import androidx.media3.exoplayer.DefaultRenderersFactory
@@ -42,22 +41,22 @@ import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
 import dev.wahha.wtube.MainActivity
 import dev.wahha.wtube.R
+import dev.wahha.wtube.data.AppLocale
 import dev.wahha.wtube.data.ErrorLog
 import dev.wahha.wtube.data.Hidden
-import dev.wahha.wtube.data.Http
 import dev.wahha.wtube.data.History
+import dev.wahha.wtube.data.Http
 import dev.wahha.wtube.data.Settings
-import dev.wahha.wtube.data.WatchProgress
 import dev.wahha.wtube.data.VideoItem
+import dev.wahha.wtube.data.WatchProgress
 import dev.wahha.wtube.data.YouTube
 import dev.wahha.wtube.data.capLongSide
+import dev.wahha.wtube.data.errorDetail
 import dev.wahha.wtube.data.qualityCap
 import dev.wahha.wtube.data.watchUrl
 import dev.wahha.wtube.download.Downloads
 import dev.wahha.wtube.dpi.Dpi
 import dev.wahha.wtube.ui.components.Notices
-import java.io.File
-import java.util.Locale
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.cancel
@@ -67,6 +66,8 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.guava.future
 import kotlinx.coroutines.launch
+import java.io.File
+import java.util.Locale
 
 /**
  * Owns the player, so audio keeps going with the app in the background; Media3 shows the media
@@ -370,7 +371,7 @@ class PlaybackService : MediaSessionService() {
                 delay(STALL_NOTE_MS)
                 if (!player.playWhenReady) return@launch
                 val buffered = (player.bufferedPosition - player.currentPosition) / 1000
-                ErrorLog.note("[player] buffering ${STALL_NOTE_MS / 1000} s on ${player.currentMediaItem?.mediaId} (${buffered} s ahead), route ${Http.route ?: "direct"}")
+                ErrorLog.note("[player] buffering ${STALL_NOTE_MS / 1000} s on ${player.currentMediaItem?.mediaId} ($buffered s ahead), route ${Http.route ?: "direct"}")
                 player.currentMediaItem?.mediaId?.let { Dpi.onVideoStalled(it) }
             }
         }
@@ -570,7 +571,7 @@ class PlaybackService : MediaSessionService() {
  * decodes only in its legacy mode. Deprecated in Media3, but the lazy-loading replacement that
  * DefaultMediaSourceFactory uses is package-private; revisit when Media3 drops legacy decoding.
  */
-@OptIn(UnstableApi::class)
+@OptIn(UnstableApi::class, ExperimentalApi::class)
 private class SubtitleRenderersFactory(context: Context) : DefaultRenderersFactory(context) {
     override fun buildTextRenderers(context: Context, output: TextOutput, outputLooper: Looper, extensionRendererMode: Int, out: ArrayList<Renderer>) {
         out.add(TextRenderer(output, outputLooper).apply { experimentalSetLegacyDecodingEnabled(true) })

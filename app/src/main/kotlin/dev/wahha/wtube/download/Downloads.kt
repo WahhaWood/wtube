@@ -1,13 +1,14 @@
 package dev.wahha.wtube.download
 
+import android.annotation.SuppressLint
 import android.content.Context
+import android.content.Intent
 import android.os.Environment
 import android.util.Log
 import androidx.core.content.ContextCompat
-import android.content.Intent
 import dev.wahha.wtube.data.JsonFile
 import dev.wahha.wtube.data.VideoItem
-import dev.wahha.wtube.ui.components.movedBefore
+import dev.wahha.wtube.data.movedBefore
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -90,6 +91,7 @@ internal fun List<Download>.afterRestart(): List<Download> = map { if (it.state 
  * own external folders (Movies/WTube and Music/WTube under Android/data), which need no permission.
  * [DownloadService] does the fetching; this object is only the list.
  */
+@SuppressLint("StaticFieldLeak") // holds the Application only
 object Downloads {
     private const val PROGRESS_SAVE_MS = 5_000L
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -236,7 +238,6 @@ object Downloads {
         runCatching { ContextCompat.startForegroundService(context, Intent(context, DownloadService::class.java)) }
             .onFailure { Log.w("Downloads", "Service not started now: $it") }
     }
-
 
     private fun change(transform: (List<Download>) -> List<Download>) {
         state.update(transform)

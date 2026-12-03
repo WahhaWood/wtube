@@ -5,10 +5,10 @@ import dev.wahha.wtube.data.account.Account
 import dev.wahha.wtube.data.account.Identity
 import dev.wahha.wtube.data.account.Session
 import dev.wahha.wtube.data.innertube.ResumeMark
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
-import kotlinx.coroutines.delay
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull

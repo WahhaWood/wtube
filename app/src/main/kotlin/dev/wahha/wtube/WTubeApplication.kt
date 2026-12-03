@@ -1,31 +1,31 @@
 package dev.wahha.wtube
 
+import android.app.ActivityManager
 import android.app.Application
+import android.app.ApplicationExitInfo
+import android.content.res.Configuration
+import android.os.Build
 import coil3.ImageLoader
 import coil3.PlatformContext
 import coil3.SingletonImageLoader
 import coil3.network.okhttp.OkHttpNetworkFetcherFactory
 import coil3.request.crossfade
 import dev.wahha.wtube.data.AppLanguage
-import dev.wahha.wtube.data.Hidden
 import dev.wahha.wtube.data.ErrorLog
+import dev.wahha.wtube.data.FeedCache
+import dev.wahha.wtube.data.Hidden
 import dev.wahha.wtube.data.History
 import dev.wahha.wtube.data.Http
 import dev.wahha.wtube.data.SearchHistory
-import dev.wahha.wtube.data.WatchStats
-import dev.wahha.wtube.data.Settings
 import dev.wahha.wtube.data.SeenVideos
+import dev.wahha.wtube.data.Settings
+import dev.wahha.wtube.data.WatchStats
 import dev.wahha.wtube.data.YouTube
 import dev.wahha.wtube.data.account.Account
 import dev.wahha.wtube.download.Downloads
 import dev.wahha.wtube.dpi.Dpi
 import dev.wahha.wtube.player.PlayQueue
 import dev.wahha.wtube.player.SleepTimer
-import dev.wahha.wtube.data.FeedCache
-import android.app.ActivityManager
-import android.app.ApplicationExitInfo
-import android.content.res.Configuration
-import android.os.Build
 import java.io.File
 
 class WTubeApplication : Application(), SingletonImageLoader.Factory {

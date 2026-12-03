@@ -12,8 +12,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
@@ -41,13 +39,13 @@ import dev.wahha.wtube.data.StatsRange
 import dev.wahha.wtube.data.WatchStats
 import dev.wahha.wtube.data.formatWatchTime
 import dev.wahha.wtube.data.summarize
-import dev.wahha.wtube.ui.components.readableSide
 import dev.wahha.wtube.ui.components.LocalBottomInset
 import dev.wahha.wtube.ui.components.LocalNavigator
 import dev.wahha.wtube.ui.components.MessageState
+import dev.wahha.wtube.ui.components.PageHeader
+import dev.wahha.wtube.ui.components.readableSide
 import dev.wahha.wtube.ui.components.systemBottom
 import dev.wahha.wtube.ui.components.systemTop
-import dev.wahha.wtube.ui.icon.ArrowBack
 import dev.wahha.wtube.ui.icon.BarChart
 import dev.wahha.wtube.ui.icon.WIcons
 
@@ -66,9 +64,7 @@ fun StatsScreen() {
         contentPadding = PaddingValues(start = readableSide(), top = systemTop(), end = readableSide(), bottom = systemBottom() + LocalBottomInset.current),
     ) {
         item {
-            Row(Modifier.padding(horizontal = 4.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = nav.back) { Icon(WIcons.ArrowBack, contentDescription = stringResource(R.string.back)) }
-                Text(stringResource(R.string.stats_title), style = MaterialTheme.typography.headlineMedium, modifier = Modifier.weight(1f))
+            PageHeader(stringResource(R.string.stats_title)) {
                 if (entries.isNotEmpty()) TextButton(onClick = { confirmReset = true }) { Text(stringResource(R.string.stats_reset)) }
             }
         }
@@ -100,7 +96,9 @@ fun StatsScreen() {
         item {
             Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
                 Text(stringResource(R.string.stats_total), style = MaterialTheme.typography.bodySmall)
-                Text(formatWatchTime(summary.totalSeconds), style = MaterialTheme.typography.displaySmall, color = MaterialTheme.colorScheme.onSurface)
+                // The big number: the theme's headline enlarged, so it keeps the chosen font and text size.
+                val big = MaterialTheme.typography.headlineLarge
+                Text(formatWatchTime(summary.totalSeconds), style = big.copy(fontSize = big.fontSize * 1.6f), color = MaterialTheme.colorScheme.onSurface)
             }
         }
         item {

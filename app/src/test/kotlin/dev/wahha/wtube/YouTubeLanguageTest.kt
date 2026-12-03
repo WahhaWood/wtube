@@ -1,8 +1,8 @@
 package dev.wahha.wtube
 
 import dev.wahha.wtube.data.YouTubeLanguage
-import dev.wahha.wtube.data.innertube.ChipKind
 import dev.wahha.wtube.data.innertube.Channels
+import dev.wahha.wtube.data.innertube.ChipKind
 import dev.wahha.wtube.data.innertube.countryName
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull

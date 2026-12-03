@@ -25,11 +25,11 @@ import dev.wahha.wtube.player.LocalPlayerConnection
 import dev.wahha.wtube.player.PlayerConnection
 import dev.wahha.wtube.ui.WTubeApp
 import dev.wahha.wtube.ui.theme.WTubeTheme
-import java.util.Locale
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
+import java.util.Locale
 
 class MainActivity : ComponentActivity() {
     private lateinit var connection: PlayerConnection

@@ -5,6 +5,7 @@ import androidx.annotation.StringRes
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.receiveAsFlow
 
@@ -25,8 +26,9 @@ object Notices {
     @Composable
     fun Host() {
         val context = LocalContext.current
+        val resources = LocalResources.current
         LaunchedEffect(context) {
-            events.receiveAsFlow().collect { Toast.makeText(context, context.getString(it.text, it.arg), Toast.LENGTH_SHORT).show() }
+            events.receiveAsFlow().collect { Toast.makeText(context, resources.getString(it.text, it.arg), Toast.LENGTH_SHORT).show() }
         }
     }
 }

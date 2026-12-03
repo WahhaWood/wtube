@@ -1,19 +1,20 @@
 package dev.wahha.wtube.ui.theme
 
 import android.graphics.Bitmap
-import android.graphics.Color as AndroidColor
 import android.util.LruCache
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.core.graphics.drawable.toBitmap
 import coil3.SingletonImageLoader
 import coil3.asDrawable
 import coil3.request.ImageRequest
@@ -21,8 +22,7 @@ import coil3.request.SuccessResult
 import coil3.request.allowHardware
 import coil3.size.Size
 import dev.wahha.wtube.data.Settings
-import androidx.compose.runtime.collectAsState
-import androidx.core.graphics.drawable.toBitmap
+import android.graphics.Color as AndroidColor
 
 private const val SAMPLE = 32
 private const val HUE_BUCKETS = 24

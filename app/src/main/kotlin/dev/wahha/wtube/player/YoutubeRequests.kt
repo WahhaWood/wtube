@@ -1,7 +1,5 @@
 package dev.wahha.wtube.player
 
-import okhttp3.Request
-import okhttp3.RequestBody.Companion.toRequestBody
 import android.net.Uri
 import androidx.annotation.OptIn
 import androidx.media3.common.C
@@ -10,6 +8,8 @@ import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.ResolvingDataSource
 import dev.wahha.wtube.data.Http
 import dev.wahha.wtube.data.StreamServers
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
 import org.schabi.newpipe.extractor.services.youtube.YoutubeParsingHelper
 import java.util.concurrent.atomic.AtomicLong
 

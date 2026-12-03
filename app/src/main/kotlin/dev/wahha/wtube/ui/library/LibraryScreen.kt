@@ -49,31 +49,31 @@ import dev.wahha.wtube.data.HistoryEntry
 import dev.wahha.wtube.data.PlaylistItem
 import dev.wahha.wtube.data.account.Account
 import dev.wahha.wtube.data.account.Session
+import dev.wahha.wtube.data.innertube.Actions
 import dev.wahha.wtube.data.innertube.Feeds
 import dev.wahha.wtube.download.DownloadState
 import dev.wahha.wtube.download.Downloads
 import dev.wahha.wtube.ui.account.ExpiredBanner
-import dev.wahha.wtube.ui.components.readableSide
 import dev.wahha.wtube.ui.components.LocalBottomInset
 import dev.wahha.wtube.ui.components.LocalNavigator
 import dev.wahha.wtube.ui.components.ScreenHeader
+import dev.wahha.wtube.ui.components.TabResetEffect
 import dev.wahha.wtube.ui.components.Thumbnail
 import dev.wahha.wtube.ui.components.ThumbnailAnchor
 import dev.wahha.wtube.ui.components.VideoOrigin
-import dev.wahha.wtube.ui.components.TabResetEffect
+import dev.wahha.wtube.ui.components.readableSide
 import dev.wahha.wtube.ui.components.systemBottom
 import dev.wahha.wtube.ui.components.systemTop
+import dev.wahha.wtube.ui.icon.BarChart
 import dev.wahha.wtube.ui.icon.ChevronRight
 import dev.wahha.wtube.ui.icon.Download
-import dev.wahha.wtube.ui.icon.BarChart
 import dev.wahha.wtube.ui.icon.History
 import dev.wahha.wtube.ui.icon.ThumbUp
 import dev.wahha.wtube.ui.icon.WIcons
 import dev.wahha.wtube.ui.icon.WatchLater
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.drop
-import dev.wahha.wtube.data.innertube.Actions
+import kotlinx.coroutines.launch
 
 private val CardWidth = 160.dp
 private val CardCorner = 12.dp
@@ -104,7 +104,7 @@ class LibraryViewModel(
 
     fun sync(session: Session?, keepShown: Boolean = false) {
         this.session = session
-        val key = session?.takeUnless { it.expired }?.let { listOf(it.cookie, it.authUser, it.pageId) }
+        val key = session?.takeUnless { it.expired }?.stamp()
         if (key == loadedFor) return
         loadedFor = key
         job?.cancel()

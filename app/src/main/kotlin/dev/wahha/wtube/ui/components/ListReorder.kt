@@ -32,14 +32,6 @@ import androidx.compose.ui.zIndex
 import kotlinx.coroutines.flow.collectLatest
 import kotlin.math.abs
 
-/** The list with the item of key [moved] taken out and put right above the one of key [before], or last if there is no such item. */
-internal fun <T> List<T>.movedBefore(key: (T) -> Any?, moved: Any?, before: Any?): List<T> {
-    val item = firstOrNull { key(it) == moved } ?: return this
-    val rest = filterNot { key(it) == moved }
-    val at = rest.indexOfFirst { key(it) == before }.takeIf { it >= 0 } ?: rest.size
-    return rest.take(at) + item + rest.drop(at)
-}
-
 /**
  * Drag-to-reorder for a run of rows in a lazy list. Rows trade places while the finger moves, so the list
  * can scroll under it to rows that were out of sight. Nothing is told until the drop, and a cancelled drag

@@ -49,3 +49,12 @@ fun errorSource(error: Throwable): ErrorSource = generateSequence(error) { it.ca
 
 /** `[source/kind]` for the head of a log line. */
 fun errorTag(error: Throwable): String = "[${errorSource(error).label}/${errorKind(error).label}]"
+
+/**
+ * The technical reason behind [error] for a bug report: class and message of each wrapped cause. Our
+ * exceptions never carry cookies, and OkHttp leaves the values of Cookie and Authorization out of its own.
+ */
+fun errorDetail(error: Throwable): String =
+    errorTag(error) + " " + generateSequence(error) { it.cause }.take(3)
+        .joinToString(" ← ") { e -> e.javaClass.simpleName + (e.message?.let { ": $it" } ?: "") }
+        .take(300)

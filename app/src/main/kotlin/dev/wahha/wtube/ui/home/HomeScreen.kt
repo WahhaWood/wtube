@@ -1,11 +1,5 @@
 package dev.wahha.wtube.ui.home
 
-import dev.wahha.wtube.data.MembersOnly
-import dev.wahha.wtube.data.Recommendations
-import dev.wahha.wtube.data.SeenVideos
-import dev.wahha.wtube.data.Settings
-import dev.wahha.wtube.data.WatchProgress
-import dev.wahha.wtube.data.ErrorLog
 import android.util.Log
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
@@ -32,43 +26,46 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
 import dev.wahha.wtube.R
-import dev.wahha.wtube.ui.components.Notices
-import dev.wahha.wtube.ui.components.errorDetail
-import dev.wahha.wtube.ui.components.isNetworkError
+import dev.wahha.wtube.data.ErrorLog
 import dev.wahha.wtube.data.FeedCache
-import dev.wahha.wtube.data.Hidden
 import dev.wahha.wtube.data.History
 import dev.wahha.wtube.data.Item
 import dev.wahha.wtube.data.ItemsPage
+import dev.wahha.wtube.data.SeenVideos
+import dev.wahha.wtube.data.Settings
 import dev.wahha.wtube.data.YouTube
 import dev.wahha.wtube.data.account.Account
 import dev.wahha.wtube.data.account.Session
+import dev.wahha.wtube.data.errorDetail
 import dev.wahha.wtube.data.innertube.Feeds
 import dev.wahha.wtube.ui.account.ExpiredBanner
+import dev.wahha.wtube.ui.components.ErrorState
+import dev.wahha.wtube.ui.components.FeedGrid
+import dev.wahha.wtube.ui.components.FeedSkeleton
+import dev.wahha.wtube.ui.components.FreshAtTopEffect
+import dev.wahha.wtube.ui.components.ItemView
+import dev.wahha.wtube.ui.components.ListFooter
+import dev.wahha.wtube.ui.components.LoadMoreEffect
+import dev.wahha.wtube.ui.components.LocalBottomInset
+import dev.wahha.wtube.ui.components.LocalNavigator
+import dev.wahha.wtube.ui.components.LogoMark
+import dev.wahha.wtube.ui.components.MessageState
+import dev.wahha.wtube.ui.components.Notices
+import dev.wahha.wtube.ui.components.PagedList
+import dev.wahha.wtube.ui.components.ScreenHeader
+import dev.wahha.wtube.ui.components.TabResetEffect
+import dev.wahha.wtube.ui.components.fullRow
+import dev.wahha.wtube.ui.components.isNetworkError
+import dev.wahha.wtube.ui.components.recommendedFilter
+import dev.wahha.wtube.ui.components.staleStrip
+import dev.wahha.wtube.ui.components.systemBottom
+import dev.wahha.wtube.ui.components.systemTop
+import dev.wahha.wtube.ui.icon.Home
+import dev.wahha.wtube.ui.icon.WIcons
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
-import dev.wahha.wtube.ui.components.ErrorState
-import dev.wahha.wtube.ui.components.FeedGrid
-import dev.wahha.wtube.ui.components.FreshAtTopEffect
-import dev.wahha.wtube.ui.components.fullRow
-import dev.wahha.wtube.ui.components.staleStrip
-import dev.wahha.wtube.ui.components.FeedSkeleton
-import dev.wahha.wtube.ui.components.ItemView
-import dev.wahha.wtube.ui.components.ListFooter
-import dev.wahha.wtube.ui.components.LogoMark
-import dev.wahha.wtube.ui.components.LoadMoreEffect
-import dev.wahha.wtube.ui.components.LocalBottomInset
-import dev.wahha.wtube.ui.components.LocalNavigator
-import dev.wahha.wtube.ui.components.MessageState
-import dev.wahha.wtube.ui.components.PagedList
-import dev.wahha.wtube.ui.components.ScreenHeader
-import dev.wahha.wtube.ui.icon.Home
-import dev.wahha.wtube.ui.icon.WIcons
-import dev.wahha.wtube.ui.components.TabResetEffect
-import dev.wahha.wtube.ui.components.systemBottom
-import dev.wahha.wtube.ui.components.systemTop
 
 private const val MAX_SEEDS = 30
 private const val SEEN_AFTER_MS = 1_000L
@@ -89,7 +86,7 @@ class HomeViewModel : ViewModel() {
     var hasSource by mutableStateOf<Boolean?>(null)
         private set
 
-    val feed = PagedList(viewModelScope, Item::url, cache = FeedCache::home) { page ->
+    val feed: PagedList<Item> = PagedList(viewModelScope, Item::url, cache = FeedCache::home) { page ->
         val loaded = when {
             page != null && Feeds.isCursor(page) -> Feeds.feed(Feeds.HOME, page)
             page != null -> YouTube.recommendations(seeds, watched, page)
@@ -124,7 +121,7 @@ class HomeViewModel : ViewModel() {
      * Signed out, the very first watched video starts the feed too.
      */
     fun sync(session: Session?, historyEmpty: Boolean) {
-        val key = session?.let { listOf(it.cookie, it.authUser, it.pageId, it.expired) } ?: historyEmpty
+        val key = session?.stamp() ?: historyEmpty
         if (key == loadedFor) return
         loadedFor = key
         reload()
@@ -151,9 +148,8 @@ fun HomeScreen(vm: HomeViewModel = viewModel()) {
     val entries by History.entries.collectAsStateWithLifecycle()
     val accountLoaded by Account.loaded.collectAsStateWithLifecycle()
     val session by Account.session.collectAsStateWithLifecycle()
-    val hidden by Hidden.items.collectAsStateWithLifecycle()
     val settings by Settings.current.collectAsStateWithLifecycle()
-    val watched by WatchProgress.watched.collectAsStateWithLifecycle()
+    val recommended = recommendedFilter()
     LaunchedEffect(historyLoaded, accountLoaded, session, entries.isEmpty()) {
         if (historyLoaded && accountLoaded) vm.sync(session, entries.isEmpty())
     }
@@ -185,7 +181,7 @@ fun HomeScreen(vm: HomeViewModel = viewModel()) {
         ) {
             fullRow(key = "header") { ScreenHeader(stringResource(R.string.app_name), leading = { LogoMark() }) }
             fullRow(key = "expired") { ExpiredBanner(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) }
-            val shown = feed.items.filter { hidden.allows(it) && MembersOnly.inRecommendations(it, settings.membersOnly) && Recommendations.allows(it, settings, watched) }
+            val shown = feed.items.filter(recommended)
             when {
                 // By what is shown: a feed whose every video was filtered out is empty too.
                 vm.hasSource == false || shown.isEmpty() && feed.endReached && feed.error == null -> fullRow(key = "empty") {

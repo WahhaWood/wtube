@@ -1,11 +1,8 @@
 package dev.wahha.wtube.ui.settings
 
-import dev.wahha.wtube.data.AppLanguage
-import dev.wahha.wtube.data.MembersOnly
-import dev.wahha.wtube.data.Recommendations
-import dev.wahha.wtube.data.SeenVideos
 import android.content.Context
 import android.content.Intent
+import android.text.format.Formatter
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
@@ -30,10 +27,8 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -57,29 +52,33 @@ import androidx.datastore.preferences.core.Preferences
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.wahha.wtube.BuildConfig
 import dev.wahha.wtube.R
-import android.text.format.Formatter
+import dev.wahha.wtube.data.AppLanguage
 import dev.wahha.wtube.data.Backup
 import dev.wahha.wtube.data.ErrorLog
 import dev.wahha.wtube.data.FeedCache
 import dev.wahha.wtube.data.Hidden
 import dev.wahha.wtube.data.HiddenItems
 import dev.wahha.wtube.data.History
+import dev.wahha.wtube.data.MembersOnly
+import dev.wahha.wtube.data.Recommendations
 import dev.wahha.wtube.data.SearchHistory
-import dev.wahha.wtube.data.WatchStats
+import dev.wahha.wtube.data.SeenVideos
 import dev.wahha.wtube.data.Settings
 import dev.wahha.wtube.data.SponsorBlock
 import dev.wahha.wtube.data.Updates
+import dev.wahha.wtube.data.WatchStats
 import dev.wahha.wtube.player.sponsorCategoryLabel
-import dev.wahha.wtube.ui.components.readableSide
+import dev.wahha.wtube.ui.components.AppSheet
 import dev.wahha.wtube.ui.components.Avatar
 import dev.wahha.wtube.ui.components.LocalBottomInset
 import dev.wahha.wtube.ui.components.LocalNavigator
 import dev.wahha.wtube.ui.components.Notices
+import dev.wahha.wtube.ui.components.PageHeader
 import dev.wahha.wtube.ui.components.Thumbnail
+import dev.wahha.wtube.ui.components.readableSide
 import dev.wahha.wtube.ui.components.systemBottom
 import dev.wahha.wtube.ui.components.systemTop
 import dev.wahha.wtube.ui.glass.GlassSupported
-import dev.wahha.wtube.ui.icon.ArrowBack
 import dev.wahha.wtube.ui.icon.Check
 import dev.wahha.wtube.ui.icon.WIcons
 import dev.wahha.wtube.ui.video.QuickSpeeds
@@ -133,10 +132,7 @@ fun SettingsScreen() {
         ),
     ) {
         item {
-            Row(Modifier.padding(horizontal = 4.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = nav.back) { Icon(WIcons.ArrowBack, contentDescription = stringResource(R.string.back)) }
-                Text(stringResource(R.string.settings), style = MaterialTheme.typography.headlineMedium)
-            }
+            PageHeader(stringResource(R.string.settings))
         }
 
         item { SectionHeader(stringResource(R.string.settings_playback)) }
@@ -190,12 +186,12 @@ fun SettingsScreen() {
             ValueRow(stringResource(R.string.settings_gesture_sides), stringResource(gestureSidesName(settings.gestureSwapSides)), onClick = { sheet = SettingsSheet.GestureSides }.takeIf { gestures })
         }
         item {
-            ValueRow(stringResource(R.string.settings_gesture_zone), stringResource(GestureZoneNames[settings.gestureZone]), onClick = { sheet = SettingsSheet.GestureZone }.takeIf { gestures })
+            ValueRow(stringResource(R.string.settings_gesture_zone), stringResource(GestureZoneNames[settings.gestureZone.coerceIn(GestureZoneNames.indices)]), onClick = { sheet = SettingsSheet.GestureZone }.takeIf { gestures })
         }
         item {
             ValueRow(
                 stringResource(R.string.settings_gesture_sensitivity),
-                stringResource(GestureSensitivityNames[settings.gestureSensitivity]),
+                stringResource(GestureSensitivityNames[settings.gestureSensitivity.coerceIn(GestureSensitivityNames.indices)]),
                 onClick = { sheet = SettingsSheet.GestureSensitivity }.takeIf { gestures },
             )
         }
@@ -226,7 +222,7 @@ fun SettingsScreen() {
             ValueRow(stringResource(R.string.settings_subtitle_language), languageName(settings.captionLanguage).orEmpty()) { sheet = SettingsSheet.SubtitleLanguage }
         }
         item {
-            ValueRow(stringResource(R.string.settings_subtitle_size), stringResource(SubtitleSizeNames[settings.subtitleSize])) { sheet = SettingsSheet.SubtitleSize }
+            ValueRow(stringResource(R.string.settings_subtitle_size), stringResource(SubtitleSizeNames[settings.subtitleSize.coerceIn(SubtitleSizeNames.indices)])) { sheet = SettingsSheet.SubtitleSize }
         }
         item {
             SwitchRow(
@@ -563,7 +559,7 @@ private val SubtitleSizeNames = listOf(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun SponsorCategoriesSheet(selected: Set<String>, onDismiss: () -> Unit) {
-    ModalBottomSheet(onDismissRequest = onDismiss, containerColor = MaterialTheme.colorScheme.surfaceContainerLow) {
+    AppSheet(onDismissRequest = onDismiss) {
         Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom = 16.dp)) {
             Text(
                 stringResource(R.string.settings_sponsorblock_categories),
@@ -596,7 +592,7 @@ private fun LicensesSheet(onDismiss: () -> Unit) {
             runCatching { context.assets.open(name).bufferedReader().use { it.readText() } }.getOrDefault("")
         }
     }
-    ModalBottomSheet(onDismissRequest = onDismiss, containerColor = MaterialTheme.colorScheme.surfaceContainerLow) {
+    AppSheet(onDismissRequest = onDismiss) {
         Column(Modifier.fillMaxHeight(0.85f).verticalScroll(rememberScrollState()).padding(horizontal = 24.dp, vertical = 8.dp)) {
             Text(stringResource(R.string.settings_licenses), style = MaterialTheme.typography.titleMedium)
             Text(text, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 12.dp, bottom = 16.dp))
@@ -607,7 +603,7 @@ private fun LicensesSheet(onDismiss: () -> Unit) {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun HiddenSheet(hidden: HiddenItems, onDismiss: () -> Unit) {
-    ModalBottomSheet(onDismissRequest = onDismiss, containerColor = MaterialTheme.colorScheme.surfaceContainerLow) {
+    AppSheet(onDismissRequest = onDismiss) {
         LazyColumn(Modifier.fillMaxHeight(0.85f), contentPadding = PaddingValues(bottom = 16.dp)) {
             item {
                 Column(Modifier.padding(horizontal = 24.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -655,7 +651,7 @@ private fun <T> ChoiceSheet(
     key: Preferences.Key<T>,
     onDismiss: () -> Unit,
 ) {
-    ModalBottomSheet(onDismissRequest = onDismiss, containerColor = MaterialTheme.colorScheme.surfaceContainerLow) {
+    AppSheet(onDismissRequest = onDismiss) {
         Column(Modifier.verticalScroll(rememberScrollState())) {
             Text(
                 title,

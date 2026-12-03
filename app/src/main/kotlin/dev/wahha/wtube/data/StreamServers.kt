@@ -58,5 +58,4 @@ object StreamServers {
     /** When [host] last failed on [route], if lately; null = up. */
     private fun downSince(host: String, route: Proxy?, now: Long): Long? =
         failed[host]?.takeIf { it.route == route && now - it.at < FORGET_MS }?.at
-
 }

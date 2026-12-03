@@ -5,12 +5,12 @@ import dev.wahha.wtube.data.StatsEntry
 import dev.wahha.wtube.data.StatsRange
 import dev.wahha.wtube.data.WatchStats
 import dev.wahha.wtube.data.formatWatchTime
-import java.util.Locale
 import dev.wahha.wtube.data.summarize
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.time.ZoneId
+import java.util.Locale
 
 class WatchStatsTest {
     private val today = 20_000L

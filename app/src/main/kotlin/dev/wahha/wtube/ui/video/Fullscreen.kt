@@ -1,11 +1,10 @@
 package dev.wahha.wtube.ui.video
 
-import android.app.Activity
 import android.content.pm.ActivityInfo
-import android.provider.Settings as SystemSettings
 import android.view.OrientationEventListener
 import android.view.View
 import android.view.WindowManager
+import androidx.activity.compose.LocalActivity
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.areSystemBarsVisible
@@ -23,6 +22,7 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import kotlinx.coroutines.delay
+import android.provider.Settings as SystemSettings
 
 /** Bars shown by a swipe from the edge, or put back by the system, hide again after this. */
 private const val REHIDE_MS = 2_000L
@@ -43,7 +43,7 @@ private fun WindowInsetsControllerCompat.hideSystemBars() {
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun FullscreenEffect(fullscreen: Boolean, orientationLock: Int?) {
-    val activity = LocalContext.current as? Activity ?: return
+    val activity = LocalActivity.current ?: return
     val view = LocalView.current
     DisposableEffect(orientationLock) {
         activity.requestedOrientation = orientationLock ?: ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
@@ -89,7 +89,7 @@ internal fun ImmersiveDialog() {
  */
 @Composable
 internal fun KeepScreenOn(on: Boolean) {
-    val window = (LocalContext.current as? Activity)?.window ?: return
+    val window = LocalActivity.current?.window ?: return
     DisposableEffect(window, on) {
         if (on) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         onDispose { window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) }
@@ -113,14 +113,15 @@ internal fun ReleaseOrientationLock(orientationLock: Int?, onRelease: () -> Unit
         val listener = object : OrientationEventListener(context) {
             override fun onOrientationChanged(degrees: Int) {
                 if (degrees == ORIENTATION_UNKNOWN) return
-                val autoRotate = SystemSettings.System.getInt(context.contentResolver, SystemSettings.System.ACCELEROMETER_ROTATION, 0) == 1
-                if (!autoRotate) return
                 val held = when (degrees) {
                     in 60..120, in 240..300 -> true
                     in 0..30, in 330..359 -> false
                     else -> return
                 }
-                if (held == sideways) release()
+                if (held != sideways) return
+                // A call into system settings: only once the phone is held the releasing way, not on every sensor event.
+                val autoRotate = SystemSettings.System.getInt(context.contentResolver, SystemSettings.System.ACCELEROMETER_ROTATION, 0) == 1
+                if (autoRotate) release()
             }
         }
         if (listener.canDetectOrientation()) listener.enable()

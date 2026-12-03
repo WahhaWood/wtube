@@ -1,18 +1,18 @@
 package dev.wahha.wtube
 
+import dev.wahha.wtube.data.AppLanguage
 import dev.wahha.wtube.data.formatAgo
-import dev.wahha.wtube.data.interleave
 import dev.wahha.wtube.data.formatClock
 import dev.wahha.wtube.data.formatCompact
 import dev.wahha.wtube.data.formatDuration
 import dev.wahha.wtube.data.formatLoadedAt
+import dev.wahha.wtube.data.interleave
 import dev.wahha.wtube.data.parseYoutubeTime
 import dev.wahha.wtube.data.ruPlural
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import dev.wahha.wtube.data.AppLanguage
 import java.time.ZoneOffset
 import java.util.Locale
 

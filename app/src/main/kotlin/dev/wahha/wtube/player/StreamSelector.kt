@@ -11,7 +11,8 @@ import org.schabi.newpipe.extractor.stream.VideoStream
 enum class VideoCodec(val mimeType: String, private vararg val prefixes: String) {
     AV1("video/av01", "av01"),
     VP9("video/x-vnd.on2.vp9", "vp9", "vp09"),
-    AVC("video/avc", "avc1");
+    AVC("video/avc", "avc1"),
+    ;
 
     fun matches(codec: String?): Boolean = codec != null && prefixes.any { codec.startsWith(it, ignoreCase = true) }
 }

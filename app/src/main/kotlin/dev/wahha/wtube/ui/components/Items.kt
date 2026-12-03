@@ -2,9 +2,6 @@ package dev.wahha.wtube.ui.components
 
 import android.content.ActivityNotFoundException
 import android.content.ComponentName
-import androidx.core.net.toUri
-import dev.wahha.wtube.MainActivity
-import dev.wahha.wtube.ui.icon.Star
 import android.content.Context
 import android.content.Intent
 import androidx.annotation.StringRes
@@ -38,8 +35,6 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import dev.wahha.wtube.data.WatchProgress
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -59,7 +54,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.toSize
+import androidx.core.net.toUri
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.compose.AsyncImage
+import dev.wahha.wtube.MainActivity
 import dev.wahha.wtube.R
 import dev.wahha.wtube.data.ChannelItem
 import dev.wahha.wtube.data.Hidden
@@ -67,6 +65,7 @@ import dev.wahha.wtube.data.Item
 import dev.wahha.wtube.data.LinkTarget
 import dev.wahha.wtube.data.PlaylistItem
 import dev.wahha.wtube.data.VideoItem
+import dev.wahha.wtube.data.WatchProgress
 import dev.wahha.wtube.data.YouTube
 import dev.wahha.wtube.data.account.Account
 import dev.wahha.wtube.data.formatAgo
@@ -79,17 +78,18 @@ import dev.wahha.wtube.ui.downloads.DownloadSheet
 import dev.wahha.wtube.ui.icon.AccountCircle
 import dev.wahha.wtube.ui.icon.AddToQueue
 import dev.wahha.wtube.ui.icon.Block
+import dev.wahha.wtube.ui.icon.Delete
 import dev.wahha.wtube.ui.icon.Download
+import dev.wahha.wtube.ui.icon.DragHandle
 import dev.wahha.wtube.ui.icon.MoreVert
 import dev.wahha.wtube.ui.icon.PlaylistAdd
 import dev.wahha.wtube.ui.icon.PlaylistPlay
 import dev.wahha.wtube.ui.icon.QueuePlayNext
 import dev.wahha.wtube.ui.icon.Share
+import dev.wahha.wtube.ui.icon.Star
 import dev.wahha.wtube.ui.icon.Verified
 import dev.wahha.wtube.ui.icon.VisibilityOff
 import dev.wahha.wtube.ui.icon.WIcons
-import dev.wahha.wtube.ui.icon.DragHandle
-import dev.wahha.wtube.ui.icon.Delete
 import dev.wahha.wtube.ui.icon.WatchLater
 
 /** Where list items lead; provided once by the app shell so screens need not thread lambdas. */

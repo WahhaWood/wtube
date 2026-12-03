@@ -2,9 +2,6 @@
 
 package dev.wahha.wtube.player
 
-import dev.wahha.wtube.data.AppLocale
-import dev.wahha.wtube.data.ErrorLog
-import androidx.media3.datasource.FileDataSource
 import android.media.MediaCodecInfo
 import android.media.MediaCodecList
 import android.net.Uri
@@ -14,12 +11,13 @@ import androidx.annotation.OptIn
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
-import androidx.media3.common.util.UnstableApi
 import androidx.media3.common.PlaybackException
+import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.BaseDataSource
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DataSourceException
 import androidx.media3.datasource.DataSpec
+import androidx.media3.datasource.FileDataSource
 import androidx.media3.datasource.HttpDataSource
 import androidx.media3.datasource.ResolvingDataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
@@ -36,16 +34,18 @@ import androidx.media3.exoplayer.source.ProgressiveMediaSource
 import androidx.media3.exoplayer.source.SingleSampleMediaSource
 import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
 import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy
+import dev.wahha.wtube.data.AppLocale
+import dev.wahha.wtube.data.ErrorLog
 import dev.wahha.wtube.data.Http
 import dev.wahha.wtube.data.YouTube
 import dev.wahha.wtube.data.isLive
-import java.io.IOException
 import org.schabi.newpipe.extractor.services.youtube.dashmanifestcreators.YoutubeOtfDashManifestCreator
 import org.schabi.newpipe.extractor.services.youtube.dashmanifestcreators.YoutubeProgressiveDashManifestCreator
 import org.schabi.newpipe.extractor.stream.DeliveryMethod
 import org.schabi.newpipe.extractor.stream.Stream
 import org.schabi.newpipe.extractor.stream.StreamInfo
 import org.schabi.newpipe.extractor.stream.StreamType
+import java.io.IOException
 
 private const val TAG = "WTubeSource"
 
@@ -80,7 +80,15 @@ class YoutubeMediaSourceFactory : MediaSource.Factory {
 
     override fun getSupportedTypes() = intArrayOf(C.CONTENT_TYPE_DASH, C.CONTENT_TYPE_HLS, C.CONTENT_TYPE_OTHER)
 
+    // Runs on the player's application looper (the main thread): the time goes to the event file.
     override fun createMediaSource(mediaItem: MediaItem): MediaSource {
+        val start = System.nanoTime()
+        val source = build(mediaItem)
+        ErrorLog.note("[player] ${mediaItem.mediaId}: source built in ${(System.nanoTime() - start) / 1_000_000} ms")
+        return source
+    }
+
+    private fun build(mediaItem: MediaItem): MediaSource {
         // A downloaded file: an ordinary MP4 or M4A on disk.
         if (mediaItem.localConfiguration?.uri?.scheme == "file") {
             return ProgressiveMediaSource.Factory(FileDataSource.Factory()).configured().createMediaSource(mediaItem)

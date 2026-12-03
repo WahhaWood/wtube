@@ -4,7 +4,7 @@ import android.content.Context
 import android.os.SystemClock
 import dev.wahha.wtube.data.JsonFile
 import dev.wahha.wtube.data.VideoItem
-import dev.wahha.wtube.ui.components.movedBefore
+import dev.wahha.wtube.data.movedBefore
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -76,7 +76,12 @@ object PlayQueue {
     fun clear() = change { emptyList() }
 
     /** Takes the first video off the queue. */
-    fun pop(): VideoItem? = state.getAndUpdate { it.drop(1) }.firstOrNull().also { disk.save() }
+    fun pop(): VideoItem? {
+        val before = state.getAndUpdate { if (it.isEmpty()) it else it.drop(1) }
+        // Every video end asks; an empty queue has nothing to write.
+        if (before.isNotEmpty()) disk.save()
+        return before.firstOrNull()
+    }
 
     /** The app is being closed by hand: at once, not by the writer, as the process goes right after. */
     fun forget() {

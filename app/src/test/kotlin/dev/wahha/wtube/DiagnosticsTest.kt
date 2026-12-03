@@ -3,18 +3,18 @@ package dev.wahha.wtube
 import dev.wahha.wtube.data.ErrorKind
 import dev.wahha.wtube.data.ErrorSource
 import dev.wahha.wtube.data.account.SessionExpiredException
+import dev.wahha.wtube.data.errorDetail
 import dev.wahha.wtube.data.errorKind
 import dev.wahha.wtube.data.errorSource
 import dev.wahha.wtube.data.errorTag
 import dev.wahha.wtube.data.innertube.InnerTubeFormatException
 import dev.wahha.wtube.data.innertube.InnerTubeHttpException
-import dev.wahha.wtube.ui.components.errorDetail
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Test
+import org.schabi.newpipe.extractor.exceptions.ExtractionException
 import org.schabi.newpipe.extractor.exceptions.ParsingException
 import org.schabi.newpipe.extractor.exceptions.ReCaptchaException
-import org.schabi.newpipe.extractor.exceptions.ExtractionException
 import java.io.IOException
 
 class DiagnosticsTest {

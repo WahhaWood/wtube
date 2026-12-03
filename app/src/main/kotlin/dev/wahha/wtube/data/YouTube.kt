@@ -1,7 +1,9 @@
 package dev.wahha.wtube.data
 
-import org.schabi.newpipe.extractor.stream.ContentAvailability
 import android.util.Log
+import dev.wahha.wtube.data.innertube.FeedParser
+import dev.wahha.wtube.data.innertube.Feeds
+import dev.wahha.wtube.data.innertube.InnerTube
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
@@ -14,7 +16,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okhttp3.Request
 import org.schabi.newpipe.extractor.Image
-import org.schabi.newpipe.extractor.exceptions.ContentNotAvailableException
 import org.schabi.newpipe.extractor.InfoItem
 import org.schabi.newpipe.extractor.NewPipe
 import org.schabi.newpipe.extractor.Page
@@ -25,6 +26,7 @@ import org.schabi.newpipe.extractor.channel.tabs.ChannelTabInfo
 import org.schabi.newpipe.extractor.channel.tabs.ChannelTabs
 import org.schabi.newpipe.extractor.comments.CommentsInfo
 import org.schabi.newpipe.extractor.comments.CommentsInfoItem
+import org.schabi.newpipe.extractor.exceptions.ContentNotAvailableException
 import org.schabi.newpipe.extractor.kiosk.KioskInfo
 import org.schabi.newpipe.extractor.localization.ContentCountry
 import org.schabi.newpipe.extractor.localization.Localization
@@ -32,6 +34,7 @@ import org.schabi.newpipe.extractor.playlist.PlaylistInfo
 import org.schabi.newpipe.extractor.playlist.PlaylistInfoItem
 import org.schabi.newpipe.extractor.search.SearchInfo
 import org.schabi.newpipe.extractor.services.youtube.linkHandler.YoutubeSearchQueryHandlerFactory
+import org.schabi.newpipe.extractor.stream.ContentAvailability
 import org.schabi.newpipe.extractor.stream.StreamInfo
 import org.schabi.newpipe.extractor.stream.StreamInfoItem
 import org.schabi.newpipe.extractor.stream.StreamType
@@ -74,7 +77,7 @@ object YouTube {
         val offset = page?.id?.toIntOrNull() ?: 0
         val batch = seeds.drop(offset).take(SEEDS_PER_PAGE)
         val results = coroutineScope {
-            batch.map { id -> async { runCatching { video(id).related } } }.awaitAll()
+            batch.map { id -> async { runCatching { related(id) } } }.awaitAll()
         }
         // Deleted videos are skipped, but when nothing at all answered that is no network, not an empty feed.
         if (results.all { it.isFailure }) {
@@ -85,6 +88,13 @@ object YouTube {
         val next = offset + batch.size
         return ItemsPage(videos, if (next < seeds.size) Page(RECOMMENDATIONS_CURSOR, next.toString()) else null)
     }
+
+    /**
+     * The related column of [id] from one anonymous `next` request: the full stream info would add the
+     * player request (the one that meets bot checks) and the watch page for every seed of every page.
+     */
+    private suspend fun related(id: String): List<Item> =
+        FeedParser.related(InnerTube.next(null, id), Feeds.timeAgoParser()).items.toItems()
 
     /** [filter] is one of `YoutubeSearchQueryHandlerFactory`'s ALL / VIDEOS / CHANNELS / PLAYLISTS. */
     suspend fun search(query: String, filter: String = YoutubeSearchQueryHandlerFactory.ALL, page: Page? = null): ItemsPage = io {

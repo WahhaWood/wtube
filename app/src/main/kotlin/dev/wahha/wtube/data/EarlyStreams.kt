@@ -1,8 +1,8 @@
 package dev.wahha.wtube.data
 
-import java.io.IOException
 import org.schabi.newpipe.extractor.downloader.Request
 import org.schabi.newpipe.extractor.downloader.Response
+import java.io.IOException
 
 /**
  * Answers a second extraction from what a running one already got, so a video starts before its page is in.

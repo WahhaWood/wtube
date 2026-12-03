@@ -1,7 +1,5 @@
 package dev.wahha.wtube.ui.account
 
-import dev.wahha.wtube.data.AppLocale
-import dev.wahha.wtube.data.ErrorLog
 import android.annotation.SuppressLint
 import android.content.Intent
 import android.net.Uri
@@ -27,6 +25,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -34,9 +33,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -48,28 +45,34 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
-import dev.wahha.wtube.R
-import dev.wahha.wtube.dpi.Dpi
 import androidx.core.content.ContextCompat
 import androidx.webkit.ProxyConfig
 import androidx.webkit.ProxyController
 import androidx.webkit.WebViewFeature
+import dev.wahha.wtube.R
+import dev.wahha.wtube.data.AppLocale
+import dev.wahha.wtube.data.ErrorLog
 import dev.wahha.wtube.data.account.Account
 import dev.wahha.wtube.data.account.Cookies
 import dev.wahha.wtube.data.account.SignInException
+import dev.wahha.wtube.data.errorDetail
 import dev.wahha.wtube.data.innertube.hostIn
+import dev.wahha.wtube.dpi.Dpi
 import dev.wahha.wtube.ui.components.LocalNavigator
-import dev.wahha.wtube.ui.components.errorDetail
 import dev.wahha.wtube.ui.components.errorMessage
 import dev.wahha.wtube.ui.icon.ArrowBack
 import dev.wahha.wtube.ui.icon.ContentPaste
 import dev.wahha.wtube.ui.icon.UploadFile
 import dev.wahha.wtube.ui.icon.WIcons
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 // As SimpMusic signs in: Google's own sign-in page, continuing to YouTube once done.
 // Google's pages speak the interface language.
@@ -92,7 +95,7 @@ fun LoginScreen() {
     var error by remember { mutableStateOf<String?>(null) }
     val failed = stringResource(R.string.login_failed)
     val badCookies = stringResource(R.string.login_bad_cookies)
-    val context = LocalContext.current
+    val resources = LocalResources.current
 
     fun signIn(cookies: Map<String, String>) {
         if (busy) return
@@ -111,7 +114,7 @@ fun LoginScreen() {
                 val reason = errorDetail(e)
                 Log.w("Login", "Sign-in check failed: $reason")
                 ErrorLog.note("[login] sign-in check failed: $reason")
-                error = context.getString(errorMessage(e)) + "\n" + reason
+                error = resources.getString(errorMessage(e)) + "\n" + reason
             } finally {
                 busy = false
             }
@@ -198,15 +201,17 @@ private fun LoginWebView(onSignedIn: (Map<String, String>) -> Unit, onGone: () -
                 CookieManager.getInstance().removeAllCookies {
                     if (disposed[0]) return@removeAllCookies
                     // Through the blocking bypass when it runs: the WebView does not use the app's OkHttp.
-                    val proxy = if (WebViewFeature.isFeatureSupported(WebViewFeature.PROXY_OVERRIDE)) Dpi.webViewProxy() else null
-                    if (proxy != null) {
-                        val config = ProxyConfig.Builder().addProxyRule(proxy).build()
-                        ProxyController.getInstance().setProxyOverride(config, ContextCompat.getMainExecutor(context)) {
-                            if (!disposed[0]) loadUrl(loginUrl())
+                    if (WebViewFeature.isFeatureSupported(WebViewFeature.PROXY_OVERRIDE)) {
+                        val proxy = Dpi.webViewProxy()
+                        if (proxy != null) {
+                            val config = ProxyConfig.Builder().addProxyRule(proxy).build()
+                            ProxyController.getInstance().setProxyOverride(config, ContextCompat.getMainExecutor(context)) {
+                                if (!disposed[0]) loadUrl(loginUrl())
+                            }
+                            return@removeAllCookies
                         }
-                    } else {
-                        loadUrl(loginUrl())
                     }
+                    loadUrl(loginUrl())
                 }
             }
         },
@@ -256,9 +261,15 @@ private fun isYouTubeHome(url: String): Boolean {
 private fun CookiePaste(busy: Boolean, onSubmit: (Map<String, String>) -> Unit) {
     var text by remember { mutableStateOf("") }
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val pickFile = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         uri ?: return@rememberLauncherForActivityResult
-        context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { text = it.readText() }
+        // Off the main thread, and a provider that refuses or a file that is gone is not a crash.
+        scope.launch {
+            withContext(Dispatchers.IO) {
+                runCatching { context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() } }.getOrNull()
+            }?.let { text = it }
+        }
     }
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).imePadding().navigationBarsPadding().padding(16.dp),

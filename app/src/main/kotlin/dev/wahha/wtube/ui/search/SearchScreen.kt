@@ -1,7 +1,5 @@
 package dev.wahha.wtube.ui.search
 
-import dev.wahha.wtube.data.MembersOnly
-import dev.wahha.wtube.data.Settings
 import android.app.Activity
 import android.content.ActivityNotFoundException
 import android.content.Intent
@@ -11,6 +9,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.ScrollableState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -25,7 +24,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.gestures.ScrollableState
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
@@ -65,23 +63,23 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
 import dev.wahha.wtube.R
-import dev.wahha.wtube.data.Hidden
 import dev.wahha.wtube.data.Item
 import dev.wahha.wtube.data.SearchHistory
 import dev.wahha.wtube.data.YouTube
 import dev.wahha.wtube.ui.components.ErrorState
+import dev.wahha.wtube.ui.components.FeedGrid
 import dev.wahha.wtube.ui.components.FeedSkeleton
 import dev.wahha.wtube.ui.components.ItemView
 import dev.wahha.wtube.ui.components.ListFooter
-import dev.wahha.wtube.ui.components.FeedGrid
 import dev.wahha.wtube.ui.components.LoadMoreEffect
-import dev.wahha.wtube.ui.components.fullRow
-import dev.wahha.wtube.ui.components.gridSide
 import dev.wahha.wtube.ui.components.LocalBottomInset
 import dev.wahha.wtube.ui.components.LocalNavigator
 import dev.wahha.wtube.ui.components.MessageState
 import dev.wahha.wtube.ui.components.PagedList
 import dev.wahha.wtube.ui.components.TabResetEffect
+import dev.wahha.wtube.ui.components.fullRow
+import dev.wahha.wtube.ui.components.gridSide
+import dev.wahha.wtube.ui.components.recommendedFilter
 import dev.wahha.wtube.ui.components.systemBottom
 import dev.wahha.wtube.ui.glass.CapsuleShape
 import dev.wahha.wtube.ui.icon.Close
@@ -313,8 +311,7 @@ private fun SuggestionRow(
 @Composable
 private fun Results(vm: SearchViewModel, onScroll: () -> Unit) {
     val results = vm.results
-    val hidden by Hidden.items.collectAsStateWithLifecycle()
-    val settings by Settings.current.collectAsStateWithLifecycle()
+    val recommended = recommendedFilter(rules = false)
     val listState = rememberLazyGridState()
     LoadMoreEffect(listState, loaded = results.items.size) { results.loadMore() }
     OnScrollEffect(listState, onScroll)
@@ -331,7 +328,7 @@ private fun Results(vm: SearchViewModel, onScroll: () -> Unit) {
             modifier = Modifier.fillMaxSize().testTag("search_results"),
             contentPadding = PaddingValues(top = 8.dp, bottom = bottom),
         ) {
-            items(results.items.filter { hidden.allows(it) && MembersOnly.inRecommendations(it, settings.membersOnly) }, key = { it.url }) { ItemView(it, recommended = true) }
+            items(results.items.filter(recommended), key = { it.url }) { ItemView(it, recommended = true) }
             fullRow(key = "footer") { ListFooter(results.loading, results.error, results::retry) }
             fullRow(key = "end") { Spacer(Modifier.height(8.dp)) }
         }

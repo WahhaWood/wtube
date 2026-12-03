@@ -1,11 +1,11 @@
 package dev.wahha.wtube.player
 
-import dev.wahha.wtube.data.AppLanguage
 import android.content.Context
 import android.util.Log
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
 import dev.wahha.wtube.R
+import dev.wahha.wtube.data.AppLanguage
 import dev.wahha.wtube.data.Segment
 import dev.wahha.wtube.data.Settings
 import dev.wahha.wtube.data.SponsorBlock

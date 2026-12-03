@@ -90,5 +90,5 @@ object Feeds {
         )
     }
 
-    private fun timeAgoParser() = ServiceList.YouTube.getTimeAgoParser(NewPipe.getPreferredLocalization())
+    internal fun timeAgoParser() = ServiceList.YouTube.getTimeAgoParser(NewPipe.getPreferredLocalization())
 }

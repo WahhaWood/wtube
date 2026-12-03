@@ -5,8 +5,8 @@ import com.grack.nanojson.JsonParser
 import dev.wahha.wtube.data.VideoItem
 import dev.wahha.wtube.data.YouTube.toItems
 import dev.wahha.wtube.data.YouTubeLanguage
-import dev.wahha.wtube.data.innertube.ChipKind
 import dev.wahha.wtube.data.innertube.Channels
+import dev.wahha.wtube.data.innertube.ChipKind
 import dev.wahha.wtube.data.innertube.FeedParser
 import dev.wahha.wtube.data.innertube.WatchParser
 import org.junit.Assert.assertEquals
