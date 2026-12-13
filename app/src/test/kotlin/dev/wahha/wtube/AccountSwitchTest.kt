@@ -5,9 +5,11 @@ import dev.wahha.wtube.data.account.Account
 import dev.wahha.wtube.data.account.Identity
 import dev.wahha.wtube.data.account.Session
 import dev.wahha.wtube.data.innertube.ResumeMark
+import dev.wahha.wtube.ui.playlist.forAccount
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.withTimeout
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -21,6 +23,18 @@ class AccountSwitchTest {
     private fun settle() = runBlocking { delay(200) }
 
     @After fun signOut() = runBlocking { Account.save(null) }
+
+    @Test fun queuedEditCannotRunOnAnotherAccount() = runBlocking {
+        val owner = Session("SID=a")
+        Account.save(owner)
+        val edits = Mutex()
+        var writes = 0
+        edits.forAccount(owner) { writes++ }
+        Account.save(owner.copy(authUser = 1))
+        val refused = runCatching { edits.forAccount(owner) { writes++ } }
+        assertTrue(refused.isFailure)
+        assertEquals(1, writes)
+    }
 
     @Test fun anotherAccountDoesNotInheritPlaces() = runBlocking {
         Account.save(Session(cookie = "SID=a"))

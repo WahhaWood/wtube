@@ -57,6 +57,7 @@ import dev.wahha.wtube.player.PlayQueue
 import dev.wahha.wtube.ui.components.AppSheet
 import dev.wahha.wtube.ui.components.Avatar
 import dev.wahha.wtube.ui.components.LocalNavigator
+import dev.wahha.wtube.ui.components.Notices
 import dev.wahha.wtube.ui.components.actionScope
 import dev.wahha.wtube.ui.components.errorMessage
 import dev.wahha.wtube.ui.icon.AccountCircle
@@ -179,19 +180,26 @@ private fun AccountSheet(session: Session, onDismiss: () -> Unit) {
     if (confirmSignOut) {
         SignOutDialog(onDismiss = { confirmSignOut = false }) { clearLocal ->
             confirmSignOut = false
-            // All of it before the session goes: the sheet leaves with it, and its scope would cancel the rest.
             onDismiss()
-            clearWebSession()
-            // The device's own data stays by default: the app is personal, the history is the user's, not the account's.
-            if (clearLocal) {
-                History.clear()
-                SearchHistory.clear()
-                PlayQueue.clear()
-                Hidden.clear()
-                SeenVideos.clear()
-                WatchStats.clear()
+            actionScope.launch {
+                try {
+                    Account.signOut()
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Notices.show(R.string.account_sign_out_failed)
+                    return@launch
+                }
+                if (clearLocal) {
+                    History.clear()
+                    SearchHistory.clear()
+                    PlayQueue.clear()
+                    Hidden.clear()
+                    SeenVideos.clear()
+                    WatchStats.clear()
+                }
+                clearWebSession()
             }
-            actionScope.launch { Account.signOut() }
         }
     }
 }

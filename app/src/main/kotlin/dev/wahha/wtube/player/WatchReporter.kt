@@ -3,13 +3,18 @@ package dev.wahha.wtube.player
 import android.util.Log
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
+import dev.wahha.wtube.data.AppSettings
 import dev.wahha.wtube.data.Settings
 import dev.wahha.wtube.data.account.Account
+import dev.wahha.wtube.data.account.Session
 import dev.wahha.wtube.data.innertube.Actions
 import dev.wahha.wtube.data.innertube.Tracking
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import okhttp3.HttpUrl.Companion.toHttpUrl
@@ -27,8 +32,11 @@ internal class WatchReporter(
     private val scope: CoroutineScope,
     private val player: Player,
     private val page: String = WATCH,
+    private val settings: StateFlow<AppSettings> = Settings.current,
+    private val trackingFor: suspend (String, Session) -> Tracking? = Actions::tracking,
+    private val ping: suspend (Session, String) -> Unit = Actions::ping,
 ) : Player.Listener {
-    private class Report(val videoId: String, val cpn: String) {
+    private class Report(val videoId: String, val cpn: String, val owner: Session) {
         var tracking: Tracking? = null
         /** Start of the range played since the last watchtime ping, in seconds. */
         var from = 0.0
@@ -36,6 +44,26 @@ internal class WatchReporter(
 
     private var report: Report? = null
     private var ticker: Job? = null
+    private var trackingJob: Job? = null
+
+    init {
+        scope.launch {
+            combine(Account.session, settings) { session, preferences ->
+                session?.takeIf { !it.expired && preferences.reportWatching }
+            }.distinctUntilChanged().collect { owner ->
+                if (report?.owner !== owner) {
+                    reset()
+                    if (owner != null && player.isPlaying) start()
+                }
+            }
+        }
+    }
+
+    private fun reset() {
+        trackingJob?.cancel()
+        ticker?.cancel()
+        report = null
+    }
 
     override fun onIsPlayingChanged(isPlaying: Boolean) {
         if (isPlaying) start() else pause()
@@ -58,21 +86,22 @@ internal class WatchReporter(
             return
         }
         // The position already belongs to the new item: the old one keeps what it reported up to its last tick or pause.
-        report = null
-        ticker?.cancel()
+        reset()
         if (player.isPlaying) start()
     }
 
     private fun start() {
         val videoId = player.currentMediaItem?.mediaId ?: return
-        if (!Settings.current.value.reportWatching || Account.active == null) return
-        val report = report?.takeIf { it.videoId == videoId } ?: Report(videoId, cpn()).also { fresh ->
+        val owner = Account.active?.takeIf { settings.value.reportWatching } ?: return reset()
+        val report = report?.takeIf { it.videoId == videoId && it.owner === owner } ?: Report(videoId, cpn(), owner).also { fresh ->
             report = fresh
             fresh.from = positionSeconds()
-            scope.launch {
-                val tracking = runQuietly { Actions.tracking(videoId) } ?: return@launch
+            trackingJob?.cancel()
+            trackingJob = scope.launch {
+                val tracking = runQuietly { trackingFor(videoId, owner) } ?: return@launch
+                if (report !== fresh || !isActive) return@launch
                 fresh.tracking = tracking
-                runQuietly { Actions.ping(fresh.url(tracking.playbackUrl, "cmt" to seconds(positionSeconds()))) }
+                send(fresh, fresh.url(tracking.playbackUrl, "cmt" to seconds(positionSeconds())))
             }
         }
         ticker?.cancel()
@@ -103,7 +132,12 @@ internal class WatchReporter(
             "cmt" to seconds(to),
             "state" to if (playing) "playing" else "paused",
         )
-        scope.launch { runQuietly { Actions.ping(url) } }
+        scope.launch { send(report, url) }
+    }
+
+    private suspend fun send(source: Report, url: String) {
+        if (source !== report || source.owner !== Account.active || !settings.value.reportWatching) return
+        runQuietly { ping(source.owner, url) }
     }
 
     private fun positionSeconds() = player.currentPosition / 1000.0

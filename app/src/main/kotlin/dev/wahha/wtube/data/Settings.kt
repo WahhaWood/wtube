@@ -203,8 +203,7 @@ object Settings {
 
     /** Replaces every setting with [settings] at once (a restored backup). */
     suspend fun restore(settings: AppSettings) {
-        val store = store ?: return
-        store.edit { it.write(settings) }
+        checkNotNull(store).edit { it.write(settings) }
     }
 
     internal fun MutablePreferences.write(settings: AppSettings) {

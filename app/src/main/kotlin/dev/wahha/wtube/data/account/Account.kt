@@ -12,6 +12,7 @@ import androidx.datastore.preferences.preferencesDataStore
 import dev.wahha.wtube.data.innertube.InnerTube
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -20,6 +21,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 
@@ -61,6 +63,7 @@ object Account {
     private val state = MutableStateFlow<Session?>(null)
     private val loadedState = MutableStateFlow(false)
     private var store: DataStore<Preferences>? = null
+    @Volatile private var signingOut = false
 
     val session: StateFlow<Session?> = state.asStateFlow()
 
@@ -68,7 +71,7 @@ object Account {
     val loaded: StateFlow<Boolean> = loadedState.asStateFlow()
 
     /** The session when Google still accepts it. */
-    val active: Session? get() = state.value?.takeUnless { it.expired }
+    val active: Session? get() = state.value?.takeUnless { it.expired || signingOut }
 
     fun init(context: Context) {
         val store = context.applicationContext.dataStore.also { store = it }
@@ -113,7 +116,14 @@ object Account {
         }
     }
 
-    suspend fun signOut() = save(null)
+    suspend fun signOut() = saving.withLock {
+        signingOut = true
+        try {
+            write(null)
+        } finally {
+            signingOut = false
+        }
+    }
 
     /** Google answered as if signed out: keep the account shown, ask to sign in again. */
     fun expire() {
@@ -121,19 +131,30 @@ object Account {
         if (current.expired) return
         Log.i("Account", "Session no longer accepted")
         // Under the lock and only if nothing changed meanwhile: a sign-out in between must not bring the session back.
-        scope.launch { saving.withLock { if (state.value === current) write(current.copy(expired = true)) } }
+        scope.launch {
+            saving.withLock {
+                if (state.value !== current) return@withLock
+                val expired = current.copy(expired = true)
+                try {
+                    write(expired)
+                } catch (e: Exception) {
+                    state.value = expired
+                    Log.w("Account", "Could not persist expiry (${e.javaClass.simpleName})")
+                }
+            }
+        }
     }
 
     private val saving = Mutex()
 
     internal suspend fun save(session: Session?) = saving.withLock { write(session) }
 
-    private suspend fun write(session: Session?) {
-        state.value = session
-        val store = store ?: return
-        store.edit { prefs ->
+    // Do not announce a switch or sign-out if saving it failed, even when the sheet has left.
+    private suspend fun write(session: Session?) = withContext(NonCancellable) {
+        store?.edit { prefs ->
             if (session == null) prefs.remove(SessionKey) else prefs[SessionKey] = Vault.seal(json.encodeToString(Session.serializer(), session))
         }
+        state.value = session
     }
 }
 

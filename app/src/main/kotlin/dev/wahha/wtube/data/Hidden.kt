@@ -56,7 +56,7 @@ object Hidden {
     fun clear() = change { HiddenItems() }
 
     /** Everything at once (a restored backup). */
-    fun replace(items: HiddenItems) = change { merge(items, HiddenItems()) }
+    suspend fun replace(items: HiddenItems) = disk.replace(merge(items, HiddenItems())) { state.value = it }
 
     private fun merge(first: HiddenItems, second: HiddenItems) = HiddenItems(
         videos = (first.videos + second.videos).distinctBy { it.id }.take(MAX_VIDEOS),

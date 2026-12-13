@@ -68,7 +68,7 @@ object History {
     fun clear() = change { emptyList() }
 
     /** The whole history at once (a restored backup). */
-    fun replace(entries: List<HistoryEntry>) = change { entries.distinctBy { it.video.id }.take(MAX_ENTRIES) }
+    suspend fun replace(entries: List<HistoryEntry>) = disk.replace(entries.distinctBy { it.video.id }.take(MAX_ENTRIES)) { state.value = it }
 
     // No write when nothing changed: positions are saved every few seconds, also with history off.
     private fun change(transform: (List<HistoryEntry>) -> List<HistoryEntry>) {

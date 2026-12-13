@@ -85,8 +85,44 @@ import dev.wahha.wtube.ui.video.QuickSpeeds
 import dev.wahha.wtube.ui.video.languageName
 import dev.wahha.wtube.ui.video.speedLabel
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+
+@Composable
+private fun RestoreDialog(backup: Backup, onDismiss: () -> Unit, restore: () -> Unit) {
+    val keep = stringResource(R.string.settings_backup_keep)
+    val on = stringResource(R.string.settings_backup_on)
+    val off = stringResource(R.string.settings_backup_off)
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.settings_backup_import)) },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                Text(
+                    stringResource(
+                        R.string.settings_backup_contents,
+                        backup.history.size,
+                        backup.searches?.size?.toString() ?: keep,
+                        backup.hidden?.let { (it.videos.size + it.channels.size).toString() } ?: keep,
+                        backup.stats?.size?.toString() ?: keep,
+                    ),
+                )
+                val settings = backup.settings
+                listOf(
+                    R.string.settings_save_history to settings.saveHistory,
+                    R.string.settings_report_watching to settings.reportWatching,
+                    R.string.settings_dislikes to settings.showDislikes,
+                    R.string.settings_sponsorblock to settings.sponsorBlock,
+                    R.string.settings_dearrow to settings.deArrow,
+                    R.string.settings_update_check to settings.updateCheck,
+                ).forEach { (label, enabled) -> Text("${stringResource(label)} — ${if (enabled) on else off}") }
+            }
+        },
+        confirmButton = { TextButton(onClick = restore) { Text(stringResource(R.string.settings_backup_apply)) } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.settings_cancel)) } },
+    )
+}
 
 @Composable
 fun SettingsScreen() {
@@ -96,6 +132,7 @@ fun SettingsScreen() {
     val availableUpdate by Updates.available.collectAsStateWithLifecycle()
     var sheet by rememberSaveable { mutableStateOf<SettingsSheet?>(null) }
     var clearOpen by rememberSaveable { mutableStateOf(false) }
+    var pendingImport by remember { mutableStateOf<Backup?>(null) }
     var exportOpen by rememberSaveable { mutableStateOf(false) }
     var licensesOpen by rememberSaveable { mutableStateOf(false) }
     val context = LocalContext.current
@@ -105,8 +142,10 @@ fun SettingsScreen() {
         uri ?: return@rememberLauncherForActivityResult
         scope.launch {
             val ok = runCatching {
-                val text = Backup.current()
-                withContext(Dispatchers.IO) { context.contentResolver.openOutputStream(uri)?.bufferedWriter()?.use { it.write(text) } ?: error("No output") }
+                withContext(Dispatchers.IO) {
+                    val text = Backup.current()
+                    context.contentResolver.openOutputStream(uri)?.bufferedWriter()?.use { it.write(text) } ?: error("No output")
+                }
             }.isSuccess
             Notices.show(if (ok) R.string.settings_backup_saved else R.string.settings_backup_failed)
         }
@@ -114,11 +153,25 @@ fun SettingsScreen() {
     val importFile = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         uri ?: return@rememberLauncherForActivityResult
         scope.launch {
-            val ok = runCatching {
-                val text = withContext(Dispatchers.IO) { context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() } ?: error("No input") }
-                Backup.restore(Backup.parse(text))
-            }.isSuccess
-            Notices.show(if (ok) R.string.settings_backup_restored else R.string.settings_backup_failed)
+            pendingImport = withContext(Dispatchers.IO) {
+                runCatching {
+                    val text = context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() } ?: error("No input")
+                    Backup.parse(text)
+                }.getOrNull()
+            }
+            if (pendingImport == null) Notices.show(R.string.settings_backup_failed)
+        }
+    }
+    pendingImport?.let { backup ->
+        RestoreDialog(backup, onDismiss = { pendingImport = null }) {
+            pendingImport = null
+            scope.launch {
+                // A restored language may recreate this activity before the confirmation is shown.
+                withContext(NonCancellable + Dispatchers.IO) {
+                    val ok = runCatching { Backup.restore(backup) }.isSuccess
+                    Notices.show(if (ok) R.string.settings_backup_restored else R.string.settings_backup_partial)
+                }
+            }
         }
     }
 

@@ -158,6 +158,7 @@
     <string name="account_sign_in">Sign in</string>
     <string name="account_sign_in_again">Sign in again</string>
     <string name="account_sign_out">Sign out</string>
+    <string name="account_sign_out_failed">Could not sign out. Check available storage and try again.</string>
     <string name="account_sign_out_confirm">Sign out of your account?</string>
     <string name="account_sign_out_clear">Clear history, stats, searches and hidden items on this device</string>
     <string name="account_switch">Switch account</string>
@@ -340,7 +341,13 @@
     <string name="settings_backup_export">Save to a file</string>
     <string name="settings_backup_export_summary">Settings, watch and search history</string>
     <string name="settings_backup_import">Restore from a file</string>
-    <string name="settings_backup_import_summary">Replaces the current settings and history</string>
+    <string name="settings_backup_import_summary">Review the backup before replacing data</string>
+    <string name="settings_backup_contents">Settings and the listed data will be replaced. Entries in the file\n\nWatch history — %1$d\nSearches — %2$s\nHidden items — %3$s\nStatistics — %4$s\n\nAfter restoring\n</string>
+    <string name="settings_backup_keep">unchanged</string>
+    <string name="settings_backup_on">on</string>
+    <string name="settings_backup_off">off</string>
+    <string name="settings_backup_apply">Restore</string>
+    <string name="settings_backup_partial">Could not save the entire backup. Some data may have changed. Check available storage and try restoring again.</string>
     <string name="settings_backup_export_warning">The file will hold your settings, watch and search history, stats and hidden items. It is not encrypted: anyone who gets it can read it. Your account sign-in is not saved in it.</string>
     <string name="settings_backup_export_confirm">Save</string>
     <string name="settings_backup_saved">Backup saved</string>

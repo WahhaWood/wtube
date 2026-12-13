@@ -205,8 +205,9 @@ class PlaybackService : MediaSessionService() {
         // The timer's own wake-up pauses and clears the countdown.
         if (!mayPlayUpcoming(upcoming.atMs, SleepTimer.sleep.value)) return
         val item = runCatching { mediaItem(upcoming.video.id) }.getOrNull()
+        if (Autoplay.upcoming.value !== upcoming) return
         Autoplay.cancel()
-        if (item == null) return
+        if (item == null || !Autoplay.allowed || !mayPlayUpcoming(SystemClock.elapsedRealtime(), SleepTimer.sleep.value)) return
         player.setMediaItem(item, resumePosition(item.mediaId))
         player.prepare()
         player.play()
@@ -219,14 +220,16 @@ class PlaybackService : MediaSessionService() {
      */
     private fun scheduleNext(player: Player) {
         val id = player.currentMediaItem?.mediaId ?: return
-        if (player.repeatMode != Player.REPEAT_MODE_OFF) return
+        if (!Autoplay.allowed || player.repeatMode != Player.REPEAT_MODE_OFF) return
         PlayQueue.pop()?.let {
             Autoplay.schedule(it, 0)
             return
         }
         if (!Settings.current.value.autoplay) return
+        val generation = Autoplay.generation
         scope.launch {
             val next = relatedNext(id, orWatched = false)
+            if (generation != Autoplay.generation || !Autoplay.allowed || !Settings.current.value.autoplay) return@launch
             // Still at the end of the same video: the user may have replayed it or opened another meanwhile.
             if (next != null && player.playbackState == Player.STATE_ENDED && player.currentMediaItem?.mediaId == id) {
                 Autoplay.schedule(next, AUTOPLAY_DELAY_MS)
@@ -303,8 +306,7 @@ class PlaybackService : MediaSessionService() {
             val now = SystemClock.elapsedRealtime()
             refreshed?.let { (lastId, at) -> if (lastId == id && now - at < REFRESH_AGAIN_MS) return }
             refreshed = id to now
-            val position = player.currentPosition
-            val playWhenReady = player.playWhenReady
+            val failedItem = player.currentMediaItem ?: return
             Log.i(TAG, "Stream links of $id expired, refreshing")
             scope.launch {
                 YouTube.forget(id)
@@ -315,10 +317,7 @@ class PlaybackService : MediaSessionService() {
                     ErrorLog.note("[player] refreshing $id failed: ${errorDetail(e)}")
                     return@launch
                 }
-                if (player.currentMediaItem?.mediaId != id) return@launch
-                player.setMediaItem(item, position)
-                player.prepare()
-                player.playWhenReady = playWhenReady
+                player.replaceExpired(failedItem, error, item)
             }
         }
 
@@ -416,6 +415,7 @@ class PlaybackService : MediaSessionService() {
     // the user expects of "closed". Home or the power button keep playing in the background.
     override fun onTaskRemoved(rootIntent: Intent?) {
         session?.player?.saveProgress()
+        Autoplay.cancel()
         PlayQueue.forget()
         SleepTimer.forget()
         pauseAllPlayersAndStopSelf()
@@ -597,4 +597,11 @@ private fun discontinuityName(reason: Int): String = when (reason) {
     Player.DISCONTINUITY_REASON_INTERNAL -> "internal"
     Player.DISCONTINUITY_REASON_SILENCE_SKIP -> "silence skip"
     else -> "reason $reason"
+}
+
+/** A manual retry or another item wins. Keep any pause or seek made during the fetch. */
+internal fun Player.replaceExpired(failed: MediaItem, error: PlaybackException, fresh: MediaItem) {
+    if (currentMediaItem !== failed || playerError !== error) return
+    setMediaItem(fresh, currentPosition)
+    prepare()
 }

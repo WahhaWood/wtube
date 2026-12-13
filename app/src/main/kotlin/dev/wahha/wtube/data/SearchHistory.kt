@@ -33,7 +33,7 @@ object SearchHistory {
     fun clear() = change { emptyList() }
 
     /** All queries at once (a restored backup). */
-    fun replace(queries: List<String>) = change { queries.distinctBy { it.lowercase() }.take(MAX_ENTRIES) }
+    suspend fun replace(queries: List<String>) = disk.replace(queries.distinctBy { it.lowercase() }.take(MAX_ENTRIES)) { state.value = it }
 
     /** Past queries that start with what is typed (all of them for an empty field). */
     fun matching(typed: String): List<String> {

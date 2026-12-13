@@ -31,6 +31,7 @@ class VideoComments(
     private val firstToken: suspend () -> String?,
     private val extractor: suspend (Page?) -> PageOf<Comment>,
 ) {
+    private val owner = Account.active
     val list = PagedList(scope, Comment::id) { load(it) }
 
     /** Lets the account post a comment; set by the first page loaded through the account. */
@@ -94,6 +95,7 @@ class VideoComments(
     }
 
     fun post(text: String) {
+        if (owner == null || owner !== Account.active) return
         val params = box ?: return
         launchAction(R.string.comment_posted) {
             Actions.comment(params, text)
@@ -103,6 +105,7 @@ class VideoComments(
     }
 
     fun reply(comment: Comment, text: String) {
+        if (owner == null || owner !== Account.active) return
         val params = comment.actions?.replyParams ?: return
         launchAction(R.string.reply_posted) { Actions.reply(params, text) }
     }
@@ -110,6 +113,7 @@ class VideoComments(
     fun isLiked(comment: Comment): Boolean = likes[comment.id] ?: comment.actions?.liked ?: false
 
     fun like(comment: Comment) {
+        if (owner == null || owner !== Account.active) return
         val actions = comment.actions ?: return
         val liked = isLiked(comment)
         val token = (if (liked) actions.unlike else actions.like) ?: return

@@ -3,6 +3,7 @@ package dev.wahha.wtube.data
 import android.util.Log
 import dev.wahha.wtube.R
 import dev.wahha.wtube.ui.components.Notices
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -10,6 +11,9 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.channels.consumeEach
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.json.Json
 import java.io.File
@@ -25,6 +29,8 @@ import java.io.IOException
 internal class JsonFile<T>(private val tag: String, private val serializer: KSerializer<T>, private val current: () -> T) {
     private val json = Json { ignoreUnknownKeys = true }
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val ready = CompletableDeferred<File>()
+    private val writing = Mutex()
     private val dirty = Channel<Unit>(Channel.CONFLATED)
 
     /** Reads [file] off the main thread, hands its contents (null if missing or unreadable) to [onLoaded], then starts saving. */
@@ -41,6 +47,7 @@ internal class JsonFile<T>(private val tag: String, private val serializer: KSer
                 }
                 .getOrNull()
             onLoaded(fromFile)
+            ready.complete(file)
             dirty.consumeEach { write(file) }
         }
     }
@@ -49,9 +56,20 @@ internal class JsonFile<T>(private val tag: String, private val serializer: KSer
         dirty.trySend(Unit)
     }
 
+    /** An import must wait for the initial read and a successful commit, even if a save was pending. */
+    suspend fun replace(value: T, publish: (T) -> Unit) = withContext(Dispatchers.IO) {
+        val file = ready.await()
+        writing.withLock {
+            writeAtomically(file, json.encodeToString(serializer, value))
+            publish(value)
+        }
+    }
+
     private suspend fun write(file: File) {
         repeat(RETRIES) { attempt ->
-            val failure = runCatching { writeAtomically(file, json.encodeToString(serializer, current())) }.exceptionOrNull() ?: return
+            val failure = runCatching {
+                writing.withLock { writeAtomically(file, json.encodeToString(serializer, current())) }
+            }.exceptionOrNull() ?: return
             Log.e(tag, "Could not save ${file.name} (attempt ${attempt + 1})", failure)
             delay(1_000L shl attempt)
         }

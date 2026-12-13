@@ -53,10 +53,7 @@ object WatchStats {
     }
 
     /** The whole stats at once (a restored backup). */
-    fun replace(entries: List<StatsEntry>) {
-        state.value = merge(emptyList(), entries)
-        disk.save()
-    }
+    suspend fun replace(entries: List<StatsEntry>) = disk.replace(merge(emptyList(), entries)) { state.value = it }
 
     fun dayOf(millis: Long, zone: ZoneId = ZoneId.systemDefault()): Long =
         Instant.ofEpochMilli(millis).atZone(zone).toLocalDate().toEpochDay()

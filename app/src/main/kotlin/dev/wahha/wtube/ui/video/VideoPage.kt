@@ -80,6 +80,7 @@ import dev.wahha.wtube.data.Settings
 import dev.wahha.wtube.data.VideoDetails
 import dev.wahha.wtube.data.VideoItem
 import dev.wahha.wtube.data.YouTube
+import dev.wahha.wtube.data.account.Account
 import dev.wahha.wtube.data.errorKind
 import dev.wahha.wtube.data.formatCompact
 import dev.wahha.wtube.data.innertube.Actions
@@ -208,6 +209,29 @@ class VideoViewModel internal constructor(private val source: VideoSource) : Vie
     // The rating YouTube reported, to move the like count by what changed here.
     private var ratedBefore = LikeStatus.INDIFFERENT
 
+    private var owner = Account.active
+
+    init {
+        viewModelScope.launch {
+            Account.session.collect {
+                val current = id ?: return@collect
+                if (owner !== Account.active) {
+                    state = null
+                    chat = null
+                    chatOpen = false
+                    comments = newComments(current)
+                    loadPage(details)
+                }
+            }
+        }
+    }
+
+    private fun newComments(id: String) = VideoComments(
+        viewModelScope,
+        firstToken = { watch?.await()?.commentsToken },
+        extractor = { source.comments(id, it) },
+    )
+
     /** Shows [id]; [play] false adopts a video the player is already playing, without restarting it. */
     fun open(id: String, play: Boolean = true) {
         playPending = play
@@ -229,7 +253,7 @@ class VideoViewModel internal constructor(private val source: VideoSource) : Vie
         heatmap = emptyList()
         chat = null
         chatOpen = false
-        comments = VideoComments(viewModelScope, firstToken = { watch?.await()?.commentsToken }, extractor = { source.comments(id, it) })
+        comments = newComments(id)
         load()
     }
 
@@ -239,8 +263,11 @@ class VideoViewModel internal constructor(private val source: VideoSource) : Vie
         if (errorKind(failed) !in setOf(ErrorKind.Restricted, ErrorKind.Antibot)) load()
     }
 
-    fun load() {
+    fun load() = loadPage(null)
+
+    private fun loadPage(existing: VideoDetails?) {
         val id = id ?: return
+        owner = Account.active
         SeenVideos.forget(id)
         error = null
         membersOnly = null
@@ -262,7 +289,9 @@ class VideoViewModel internal constructor(private val source: VideoSource) : Vie
                     Downloads.finished(id, audioOnly = false)?.let { this@VideoViewModel.details = offlineDetails(it.video) }
                 }
                 val details = try {
-                    source.video(id) { viewModelScope.launch { if (this@VideoViewModel.id == id) streamsReady = id } }
+                    existing ?: source.video(id) { viewModelScope.launch { if (this@VideoViewModel.id == id) streamsReady = id } }
+                } catch (e: CancellationException) {
+                    throw e
                 } catch (e: Exception) {
                     // Offline, a downloaded video still has its page: what was saved with the download.
                     (Downloads.finished(id, audioOnly = false) ?: Downloads.finished(id, audioOnly = true))?.let { offlineDetails(it.video) } ?: throw e
@@ -316,18 +345,20 @@ class VideoViewModel internal constructor(private val source: VideoSource) : Vie
     /** Likes or dislikes; the same again takes the rating back. */
     fun rate(status: LikeStatus) {
         val id = id ?: return
+        val account = owner?.takeIf { it === Account.active } ?: return
         val before = state ?: return
         val rating = if (before.like == status) LikeStatus.INDIFFERENT else status
         state = before.copy(like = rating)
-        launchAction(onFailure = { if (this.id == id) state = state?.copy(like = before.like) }) { Actions.rate(id, rating) }
+        launchAction(onFailure = { if (this.id == id && owner === account) state = state?.copy(like = before.like) }) { Actions.rate(id, rating, account) }
     }
 
     fun subscribe(subscribe: Boolean) {
         val id = id ?: return
+        val account = owner?.takeIf { it === Account.active } ?: return
         val before = state ?: return
         val channel = before.channelId ?: return
         state = before.copy(subscribed = subscribe)
-        launchAction(onFailure = { if (this.id == id) state = state?.copy(subscribed = before.subscribed) }) { Actions.subscribe(channel, subscribe) }
+        launchAction(onFailure = { if (this.id == id && owner === account) state = state?.copy(subscribed = before.subscribed) }) { Actions.subscribe(channel, subscribe, account) }
     }
 
     fun playStarted() {

@@ -50,6 +50,8 @@ import dev.wahha.wtube.data.PlaylistHead
 import dev.wahha.wtube.data.VideoItem
 import dev.wahha.wtube.data.YouTube
 import dev.wahha.wtube.data.account.Account
+import dev.wahha.wtube.data.account.Session
+import dev.wahha.wtube.data.account.SessionExpiredException
 import dev.wahha.wtube.data.innertube.Actions
 import dev.wahha.wtube.data.innertube.Feeds
 import dev.wahha.wtube.data.innertube.LikeStatus
@@ -88,12 +90,18 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
+/** A queued edit still belongs to the identity that loaded the playlist. */
+internal suspend fun Mutex.forAccount(owner: Session, edit: suspend () -> Unit) = withLock {
+    if (owner !== Account.active) throw SessionExpiredException()
+    edit()
+}
+
 class PlaylistViewModel(private val url: String) : ViewModel() {
     var details by mutableStateOf<PlaylistDetails?>(null)
         private set
 
     // Whether the playlist came as the account sees it, not from the extractor or the disk.
-    private var fromAccount by mutableStateOf(false)
+    private var owner by mutableStateOf<Session?>(null)
 
     // Where each loaded video stands in a playlist the account may change, by video id: edits name places, not videos.
     private val setVideoIds = HashMap<String, String>()
@@ -126,10 +134,10 @@ class PlaylistViewModel(private val url: String) : ViewModel() {
      * A public one falls back to the extractor if the account's request fails.
      */
     private suspend fun load(): PlaylistDetails {
-        fromAccount = false
-        if (Account.active == null) return YouTube.playlist(url)
+        owner = null
+        val account = Account.active ?: return YouTube.playlist(url)
         return try {
-            Feeds.playlist(url).also { fromAccount = true }
+            Feeds.playlist(url).also { owner = account }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -149,26 +157,28 @@ class PlaylistViewModel(private val url: String) : ViewModel() {
     val editing: PlaylistEditing? get() = details?.editing?.takeIf { !list.stale }
 
     /** Videos can be taken out: from an editable playlist, and from Liked by taking the like back. */
-    val canRemove get() = !list.stale && (editing != null || liked && fromAccount)
+    val canRemove get() = !list.stale && (editing != null || liked && owner != null)
 
     /** Takes [video] out at once; it comes back where it was if YouTube refuses. */
     fun remove(video: VideoItem) {
+        val account = owner ?: return
         val playlist = editing
         val place = setVideoIds[video.id]
         val action: suspend () -> Unit = when {
-            playlist != null && place != null -> { { Actions.removeFromPlaylist(playlist, place) } }
-            liked && canRemove -> { { Actions.rate(video.id, LikeStatus.INDIFFERENT) } }
+            playlist != null && place != null -> { { Actions.removeFromPlaylist(account, playlist, place) } }
+            liked && canRemove -> { { Actions.rate(video.id, LikeStatus.INDIFFERENT, account) } }
             else -> return
         }
         val at = list.items.indexOfFirst { it.url == video.url }
         list.change { items -> items.filterNot { it.url == video.url } }
         launchAction(R.string.playlist_removed, onFailure = {
             list.change { items -> if (items.any { it.url == video.url }) items else items.toMutableList().apply { add(at.coerceIn(0, size), video) } }
-        }) { edits.withLock { action() } }
+        }) { edits.forAccount(account) { action() } }
     }
 
     /** Puts [moved] right above [before] (null: below the last loaded video); it goes back if YouTube refuses. */
     fun move(moved: Item, before: Item?) {
+        val account = owner ?: return
         val playlist = editing?.takeIf { it.canReorder } ?: return
         val video = moved as? VideoItem ?: return
         val place = setVideoIds[video.id] ?: return
@@ -182,26 +192,28 @@ class PlaylistViewModel(private val url: String) : ViewModel() {
         if (successor == null && predecessor == null) return
         list.change { it.movedBefore(Item::url, moved.url, before?.url) }
         launchAction(onFailure = { list.change { it.movedBefore(Item::url, moved.url, wasBefore?.url) } }) {
-            edits.withLock { Actions.moveInPlaylist(playlist, place, successor, predecessor) }
+            edits.forAccount(account) { Actions.moveInPlaylist(account, playlist, place, successor, predecessor) }
         }
     }
 
     fun rename(name: String) {
+        val account = owner ?: return
         val playlist = editing ?: return
         val was = details ?: return
         details = was.copyNamed(name)
         launchAction(R.string.playlist_renamed, onFailure = { details = details?.copyNamed(was.name) }) {
-            edits.withLock { Actions.renamePlaylist(playlist, name) }
+            edits.forAccount(account) { Actions.renamePlaylist(account, playlist, name) }
         }
     }
 
     /** Deletes the playlist on YouTube; [gone] runs once it is. */
     fun delete(gone: () -> Unit) {
+        val account = owner ?: return
         val playlist = editing ?: return
         val name = details?.name.orEmpty()
         viewModelScope.launch {
             try {
-                edits.withLock { Actions.deletePlaylist(playlist.playlistId) }
+                edits.forAccount(account) { Actions.deletePlaylist(account, playlist.playlistId) }
                 Notices.show(R.string.playlist_deleted, name)
                 gone()
             } catch (e: CancellationException) {

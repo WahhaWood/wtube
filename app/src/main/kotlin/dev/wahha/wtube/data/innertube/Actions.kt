@@ -38,21 +38,21 @@ object Actions {
         return if (session == null) Watch(state = null, commentsToken = watch.commentsToken, heatmap = watch.heatmap, chat = watch.chat, video = watch.video) else watch
     }
 
-    suspend fun rate(videoId: String, status: LikeStatus) {
+    suspend fun rate(videoId: String, status: LikeStatus, owner: Session = session()) {
         val endpoint = when (status) {
             LikeStatus.LIKE -> "like/like"
             LikeStatus.DISLIKE -> "like/dislike"
             LikeStatus.INDIFFERENT -> "like/removelike"
         }
-        InnerTube.post(session(), endpoint) { `object`("target").value("videoId", videoId).end() }
+        InnerTube.post(owner, endpoint) { `object`("target").value("videoId", videoId).end() }
     }
 
     /** Whether the account follows channel [channelId] (`UC…`); null when signed out or YouTube did not say. */
     suspend fun subscribed(channelId: String, session: Session? = Account.active): Boolean? =
         session?.let { WatchParser.subscribed(InnerTube.browse(it, browseId = channelId)) }
 
-    suspend fun subscribe(channelId: String, subscribe: Boolean) {
-        InnerTube.post(session(), if (subscribe) "subscription/subscribe" else "subscription/unsubscribe") {
+    suspend fun subscribe(channelId: String, subscribe: Boolean, owner: Session = session()) {
+        InnerTube.post(owner, if (subscribe) "subscription/subscribe" else "subscription/unsubscribe") {
             array("channelIds").value(channelId).end()
         }
     }
@@ -76,31 +76,31 @@ object Actions {
     }
 
     /** Takes out the one place [setVideoId] of a video, not every copy of it. */
-    suspend fun removeFromPlaylist(playlist: PlaylistEditing, setVideoId: String) = editPlaylist(playlist.playlistId, playlist.params) {
+    suspend fun removeFromPlaylist(owner: Session, playlist: PlaylistEditing, setVideoId: String) = editPlaylist(playlist.playlistId, playlist.params, owner) {
         value("action", "ACTION_REMOVE_VIDEO").value("setVideoId", setVideoId)
     }
 
     /** Puts [setVideoId] right above the place [before], or, without it, right below [after]. */
-    suspend fun moveInPlaylist(playlist: PlaylistEditing, setVideoId: String, before: String?, after: String?) =
-        editPlaylist(playlist.playlistId, playlist.params) {
+    suspend fun moveInPlaylist(owner: Session, playlist: PlaylistEditing, setVideoId: String, before: String?, after: String?) =
+        editPlaylist(playlist.playlistId, playlist.params, owner) {
             value("setVideoId", setVideoId)
             if (before != null) value("action", "ACTION_MOVE_VIDEO_BEFORE").value("movedSetVideoIdSuccessor", before)
             else value("action", "ACTION_MOVE_VIDEO_AFTER").value("movedSetVideoIdPredecessor", after)
         }
 
-    suspend fun renamePlaylist(playlist: PlaylistEditing, name: String) {
-        editPlaylist(playlist.playlistId, playlist.params) { value("action", "ACTION_SET_PLAYLIST_NAME").value("playlistName", name) }
+    suspend fun renamePlaylist(owner: Session, playlist: PlaylistEditing, name: String) {
+        editPlaylist(playlist.playlistId, playlist.params, owner) { value("action", "ACTION_SET_PLAYLIST_NAME").value("playlistName", name) }
         renamedPlaylists.update { it + (playlist.playlistId to name) }
     }
 
-    suspend fun deletePlaylist(playlistId: String) {
-        InnerTube.post(session(), "playlist/delete") { value("playlistId", playlistId) }
+    suspend fun deletePlaylist(owner: Session, playlistId: String) {
+        InnerTube.post(owner, "playlist/delete") { value("playlistId", playlistId) }
         playlistsChanged.update { it + 1 }
     }
 
     // One action of the web app's playlist editor; YouTube answers a refused one with a status, not an HTTP error.
-    private suspend fun editPlaylist(playlistId: String, params: String? = null, action: JsonBuilder<JsonObject>.() -> Unit) {
-        val response = InnerTube.post(session(), "browse/edit_playlist") {
+    private suspend fun editPlaylist(playlistId: String, params: String? = null, owner: Session = session(), action: JsonBuilder<JsonObject>.() -> Unit) {
+        val response = InnerTube.post(owner, "browse/edit_playlist") {
             value("playlistId", playlistId)
             params?.let { value("params", it) }
             array("actions").`object`()
@@ -154,7 +154,7 @@ object Actions {
     suspend fun tracking(videoId: String, session: Session? = Account.active): Tracking? =
         session?.let { WatchParser.tracking(InnerTube.watchPage(it, videoId)) }
 
-    suspend fun ping(url: String) = InnerTube.ping(session(), url)
+    suspend fun ping(owner: Session, url: String) = InnerTube.ping(owner, url)
 }
 
 /** YouTube answered an action but did not do it (a video already in Watch later, a refused playlist). */

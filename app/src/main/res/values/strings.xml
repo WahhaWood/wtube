@@ -168,6 +168,7 @@
     <string name="account_sign_in">Войти</string>
     <string name="account_sign_in_again">Войти снова</string>
     <string name="account_sign_out">Выйти</string>
+    <string name="account_sign_out_failed">Не удалось выйти из аккаунта. Проверьте свободное место и повторите попытку.</string>
     <string name="account_sign_out_confirm">Выйти из аккаунта?</string>
     <string name="account_sign_out_clear">Очистить историю, статистику, поиск и скрытое на этом устройстве</string>
     <string name="account_switch">Сменить аккаунт</string>
@@ -351,7 +352,13 @@
     <string name="settings_backup_export">Сохранить в файл</string>
     <string name="settings_backup_export_summary">Настройки, история просмотра и поиска</string>
     <string name="settings_backup_import">Восстановить из файла</string>
-    <string name="settings_backup_import_summary">Заменит текущие настройки и историю</string>
+    <string name="settings_backup_import_summary">Перед заменой можно проверить содержимое копии</string>
+    <string name="settings_backup_contents">Настройки и перечисленные данные будут заменены. Количество записей в файле\n\nИстория просмотра — %1$d\nПоиск — %2$s\nСкрытое — %3$s\nСтатистика — %4$s\n\nПосле восстановления\n</string>
+    <string name="settings_backup_keep">без изменений</string>
+    <string name="settings_backup_on">вкл.</string>
+    <string name="settings_backup_off">выкл.</string>
+    <string name="settings_backup_apply">Восстановить</string>
+    <string name="settings_backup_partial">Не удалось записать всю копию. Часть данных могла измениться. Проверьте свободное место и повторите восстановление.</string>
     <string name="settings_backup_export_warning">В файле будут настройки, история просмотра и поиска, статистика и скрытое. Он не зашифрован: прочитать его сможет любой, у кого он окажется. Вход в аккаунт в файл не попадает.</string>
     <string name="settings_backup_export_confirm">Сохранить</string>
     <string name="settings_backup_saved">Резервная копия сохранена</string>

@@ -3,6 +3,7 @@ package dev.wahha.wtube
 import dev.wahha.wtube.data.VideoItem
 import dev.wahha.wtube.download.Download
 import dev.wahha.wtube.download.DownloadState
+import dev.wahha.wtube.download.Downloads
 import dev.wahha.wtube.download.afterRestart
 import dev.wahha.wtube.download.arranged
 import dev.wahha.wtube.download.nextInQueue
@@ -15,7 +16,10 @@ import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.Json
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.File
+import kotlin.coroutines.cancellation.CancellationException
 
 class DownloadQueueTest {
     private fun video(id: String) = VideoItem(id, id, null, "Channel", null, null, 60, 100, null, false)
@@ -24,6 +28,27 @@ class DownloadQueueTest {
         Download(video(id), audioOnly = false, quality = 720, file = "/$id.mp4", state = state, addedAt = addedAt, order = order)
 
     private fun List<Download>.ids() = map { it.video.id }
+
+    @Test fun removedAttemptCannotPublishOverAnotherFile() {
+        val out = File.createTempFile("download", ".mp4")
+        val gone = download("gone", addedAt = 1).copy(file = out.path)
+        val later = gone.copy(addedAt = 2)
+        val first = Downloads.partsOf(gone).last()
+        val second = Downloads.partsOf(later).last()
+        try {
+            out.writeText("good")
+            first.writeText("old")
+            second.writeText("new")
+            assertTrue(runCatching { Downloads.publish(gone, first) }.exceptionOrNull() is CancellationException)
+            Downloads.discardParts(gone)
+            assertEquals("good", out.readText())
+            assertEquals("new", second.readText())
+        } finally {
+            Downloads.discardParts(gone)
+            Downloads.discardParts(later)
+            out.delete()
+        }
+    }
 
     @Test fun nextGoesByOrderThenByAddedAt() {
         val list = listOf(download("late", addedAt = 3), download("early", addedAt = 1), download("placed", addedAt = 9, order = -1))

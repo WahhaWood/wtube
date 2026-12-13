@@ -21,6 +21,7 @@ import dev.wahha.wtube.data.LinkTarget
 import dev.wahha.wtube.data.Settings
 import dev.wahha.wtube.data.YouTube
 import dev.wahha.wtube.dpi.Dpi
+import dev.wahha.wtube.player.Autoplay
 import dev.wahha.wtube.player.LocalPlayerConnection
 import dev.wahha.wtube.player.PlayerConnection
 import dev.wahha.wtube.ui.WTubeApp
@@ -103,10 +104,18 @@ class MainActivity : ComponentActivity() {
         linkOf(intent)?.let { deepLink = it }
     }
 
+    override fun onStart() {
+        super.onStart()
+        Autoplay.visibility(true)
+    }
+
     override fun onStop() {
         super.onStop()
         // With background playback off, leaving the app pauses (picture-in-picture keeps the activity started).
-        if (!Settings.current.value.backgroundPlayback && !isChangingConfigurations) connection.player?.pause()
+        if (!isChangingConfigurations) {
+            Autoplay.visibility(false)
+            if (!Settings.current.value.backgroundPlayback) connection.player?.pause()
+        }
     }
 
     override fun onDestroy() {

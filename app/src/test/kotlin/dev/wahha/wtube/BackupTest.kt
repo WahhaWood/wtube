@@ -3,6 +3,7 @@ package dev.wahha.wtube
 import dev.wahha.wtube.data.AppSettings
 import dev.wahha.wtube.data.Backup
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -30,7 +31,22 @@ class BackupTest {
         assertEquals(1.5f, backup.settings.speed)
         assertEquals(AppSettings().sponsorCategories, backup.settings.sponsorCategories)
         assertEquals(5000L, backup.history.single().positionMs)
-        assertTrue(backup.searches.isEmpty())
+        assertNull(backup.searches)
+        assertNull(backup.stats)
+        assertNull(backup.hidden)
+    }
+
+    @Test
+    fun explicitEmptySectionsClearButMissingPrivacyChoicesStayOff() {
+        val backup = Backup.parse(
+            """{"settings":{},"history":[],"searches":[],"hidden":{},"stats":[]}""",
+            AppSettings(reportWatching = false, showDislikes = false),
+        )
+        assertTrue(backup.searches!!.isEmpty())
+        assertTrue(backup.stats!!.isEmpty())
+        assertTrue(backup.hidden!!.videos.isEmpty())
+        assertEquals(false, backup.settings.reportWatching)
+        assertEquals(false, backup.settings.showDislikes)
     }
 
     // A damaged file must fail in parse (the caller shows "failed"), never half-restore.

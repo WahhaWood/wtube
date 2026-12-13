@@ -7,6 +7,7 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import dev.wahha.wtube.data.account.Account
 import dev.wahha.wtube.data.innertube.ChatAction
 import dev.wahha.wtube.data.innertube.ChatInput
 import dev.wahha.wtube.data.innertube.ChatMessage
@@ -25,6 +26,7 @@ import kotlin.coroutines.cancellation.CancellationException
  */
 @Stable
 class ChatState(private val source: ChatSource) {
+    private val owner = Account.active
     val replay: Boolean get() = source.replay
 
     /** Oldest first, at most [MAX_MESSAGES]. */
@@ -70,6 +72,7 @@ class ChatState(private val source: ChatSource) {
     }
 
     fun send(text: String) {
+        if (owner == null || owner !== Account.active) return
         val params = input?.sendParams ?: return
         launchAction {
             val sent = LiveChat.send(params, text)

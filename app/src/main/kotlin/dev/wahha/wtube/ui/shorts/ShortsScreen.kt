@@ -35,6 +35,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -59,7 +60,6 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
@@ -147,7 +147,8 @@ fun ShortsScreen(vm: ShortsViewModel = viewModel()) {
         vm.known(short.id)?.details?.item?.let(hidden::allows) ?: hidden.videos.none { it.id == short.id }
     }
 
-    val players = remember { ShortsPlayers(context, vm.viewModelScope) }
+    val scope = rememberCoroutineScope()
+    val players = remember { ShortsPlayers(context, scope) }
     DisposableEffect(players) { onDispose { players.release() } }
     LaunchedEffect(vm.muted) { players.setMuted(vm.muted) }
 

@@ -9,6 +9,7 @@ import androidx.core.content.ContextCompat
 import dev.wahha.wtube.data.JsonFile
 import dev.wahha.wtube.data.VideoItem
 import dev.wahha.wtube.data.movedBefore
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -20,6 +21,7 @@ import kotlinx.coroutines.launch
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.builtins.ListSerializer
 import java.io.File
+import java.io.IOException
 
 enum class DownloadState { QUEUED, RUNNING, PAUSED, DONE, FAILED }
 
@@ -106,6 +108,10 @@ object Downloads {
         app = context.applicationContext
         disk.load(File(context.filesDir, "downloads.json")) { fromFile ->
             state.update { current -> (current + fromFile.orEmpty().afterRestart()).distinctBy { it.key } }
+            // Older versions did not record stream identity, so their unverified parts cannot resume.
+            fromFile.orEmpty().filter { it.state != DownloadState.DONE }.forEach { old ->
+                for (suffix in listOf(".video", ".audio", ".tmp")) File(old.file + suffix).delete()
+            }
             resume()
         }
     }
@@ -115,18 +121,13 @@ object Downloads {
         if (hasQueued()) startService()
     }
 
-    /**
-     * Queues [video] (or its sound) at [quality] and starts the service; an earlier copy is replaced. Its
-     * files are deleted before the new one is listed, so the service never resumes from the old parts.
-     */
+    /** A replacement gets its own parts. Keep the old file until the new one is ready. */
     fun enqueue(video: VideoItem, audioOnly: Boolean, quality: Int, audio: AudioChoice? = null) {
         val download = newDownload(video, audioOnly, quality, System.currentTimeMillis(), audio) ?: return
-        change { list -> list.filterNot { it.key == download.key } }
-        scope.launch {
-            partsOf(download).forEach { it.delete() }
-            change { list -> listOf(download.copy(order = list.queueEnd())) + list.filterNot { it.key == download.key } }
-            startService()
-        }
+        val old = find(download.key)
+        change { list -> listOf(download.copy(order = list.queueEnd())) + list.filterNot { it.key == download.key } }
+        if (old != null) scope.launch { discardParts(old) }
+        startService()
     }
 
     /**
@@ -141,23 +142,37 @@ object Downloads {
             .mapIndexedNotNull { index, video -> newDownload(video, audioOnly, quality, now + index) }
         if (fresh.isEmpty()) return 0
         val keys = fresh.mapTo(HashSet()) { it.key }
+        val replaced = state.value.filter { it.key in keys }
         change { list -> list.queueEnd().let { end -> fresh.map { it.copy(order = end) } } + list.filterNot { it.key in keys } }
+        scope.launch { replaced.forEach(::discardParts) }
         startService()
         return fresh.size
     }
 
+    // The timestamp also distinguishes attempts, including two taps in the same millisecond.
+    private var lastAdded = 0L
+
+    @Synchronized
     private fun newDownload(video: VideoItem, audioOnly: Boolean, quality: Int, addedAt: Long, audio: AudioChoice? = null): Download? {
         val context = app ?: return null
         val folder = context.getExternalFilesDir(if (audioOnly) Environment.DIRECTORY_MUSIC else Environment.DIRECTORY_MOVIES) ?: context.filesDir
         val name = safeFileName(video.title).ifEmpty { video.id } + " [${video.id}]" + if (audioOnly) ".m4a" else ".mp4"
-        return Download(video, audioOnly, quality, File(File(folder, "WTube"), name).absolutePath, addedAt = addedAt, audio = audio)
+        val previous = find(Download.key(video.id, audioOnly))
+        lastAdded = maxOf(addedAt, lastAdded + 1, (previous?.addedAt ?: 0) + 1)
+        val file = previous?.file ?: File(File(folder, "WTube"), name).absolutePath
+        return Download(video, audioOnly, quality, file, addedAt = lastAdded, audio = audio)
     }
 
     /** Stops (the service notices) and deletes [key] with its files. */
     fun remove(key: String) {
         val gone = state.value.firstOrNull { it.key == key } ?: return
         change { list -> list.filterNot { it.key == key } }
-        scope.launch { partsOf(gone).forEach { it.delete() } }
+        scope.launch {
+            discardParts(gone)
+            synchronized(this@Downloads) {
+                if (find(key)?.file != gone.file) File(gone.file).delete()
+            }
+        }
     }
 
     fun retry(key: String) {
@@ -228,8 +243,26 @@ object Downloads {
         }
     }
 
-    /** The finished file and the parts it is made from while downloading. */
-    internal fun partsOf(download: Download): List<File> = File(download.file).let { listOf(it, File("${it.path}.video"), File("${it.path}.audio")) }
+    /** Each attempt has private staging files, including the output of the muxer. */
+    internal fun partsOf(download: Download): List<File> {
+        val prefix = File(File(download.file).parentFile, ".${download.video.id}.${download.audioOnly}.${download.addedAt}")
+        return listOf(File(download.file), File("$prefix.video"), File("$prefix.audio"), File("$prefix.tmp"))
+    }
+
+    internal fun discardParts(download: Download) {
+        partsOf(download).drop(1).forEach {
+            it.delete()
+            File("${it.path}.id").delete()
+        }
+    }
+
+    // Only the final rename and state transition are serialized with queue changes.
+    @Synchronized
+    internal fun publish(download: Download, staged: File) {
+        if (!wanted(download)) throw CancellationException("Download paused or removed")
+        if (!staged.renameTo(File(download.file))) throw IOException("Could not move the finished file")
+        update(download) { it.copy(state = DownloadState.DONE, bytes = it.total) }
+    }
 
     private fun startService() {
         val context = app ?: return
@@ -239,6 +272,7 @@ object Downloads {
             .onFailure { Log.w("Downloads", "Service not started now: $it") }
     }
 
+    @Synchronized
     private fun change(transform: (List<Download>) -> List<Download>) {
         state.update(transform)
         disk.save()

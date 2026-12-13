@@ -91,8 +91,8 @@ class WatchStatsTest {
     @Test
     fun backupCarriesStats() {
         val backup = Backup.parse("""{"settings":{},"history":[],"stats":[{"day":5,"videoId":"v","title":"T","seconds":42}]}""")
-        assertEquals(42L, backup.stats.single().seconds)
-        assertTrue(Backup.parse(Backup.current()).stats.isEmpty())
+        assertEquals(42L, backup.stats!!.single().seconds)
+        assertTrue(Backup.parse(Backup.current()).stats!!.isEmpty())
     }
 }
 

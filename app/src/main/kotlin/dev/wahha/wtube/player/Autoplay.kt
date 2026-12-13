@@ -3,6 +3,7 @@ package dev.wahha.wtube.player
 import android.content.Context
 import android.os.SystemClock
 import dev.wahha.wtube.data.JsonFile
+import dev.wahha.wtube.data.Settings
 import dev.wahha.wtube.data.VideoItem
 import dev.wahha.wtube.data.movedBefore
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -26,6 +27,18 @@ object Autoplay {
     private val state = MutableStateFlow<Upcoming?>(null)
     val upcoming: StateFlow<Upcoming?> = state.asStateFlow()
 
+    // A cancellation also invalidates a recommendation still being looked up.
+    internal var generation = 0L
+        private set
+    private var visible = false
+
+    internal fun visibility(started: Boolean, backgroundPlayback: Boolean = Settings.current.value.backgroundPlayback) {
+        visible = started
+        if (!started && !backgroundPlayback) cancel()
+    }
+
+    internal val allowed get() = visible || Settings.current.value.backgroundPlayback
+
     fun schedule(video: VideoItem, delayMs: Long) {
         state.value = Upcoming(video, SystemClock.elapsedRealtime() + delayMs)
     }
@@ -35,6 +48,7 @@ object Autoplay {
     }
 
     fun cancel() {
+        generation++
         state.value = null
     }
 }

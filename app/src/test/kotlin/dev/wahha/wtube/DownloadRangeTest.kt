@@ -2,6 +2,8 @@ package dev.wahha.wtube
 
 import dev.wahha.wtube.download.ExpiredException
 import dev.wahha.wtube.download.downloadRange
+import dev.wahha.wtube.download.partIdentity
+import dev.wahha.wtube.download.preparePart
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.runBlocking
 import okhttp3.OkHttpClient
@@ -53,10 +55,31 @@ class DownloadRangeTest {
     @After fun tearDown() {
         server.shutdown()
         target.delete()
+        File("${target.path}.id").delete()
     }
 
     private fun run(chunk: Long = 4_000, length: Long = data.size.toLong(), progress: (Long) -> Unit = {}) = runBlocking {
         downloadRange(client, server.url("/v").toString(), length, target, chunk, ::request, onProgress = { progress(it) })
+    }
+
+    @Test fun onlyTheSameStreamVersionCanResume() {
+        fun identity(track: String, query: String) = partIdentity("video", 140, track, data.size.toLong(), "https://example.org/v?$query")
+        val first = identity("en", "lmt=1&expire=10")
+        target.writeText("old unverified bytes")
+        preparePart(target, first)
+        assertTrue(!target.exists())
+        target.writeText("prefix")
+        preparePart(target, identity("en", "lmt=1&expire=20"))
+        assertEquals("prefix", target.readText())
+        preparePart(target, identity("de", "lmt=1&expire=20"))
+        assertTrue(!target.exists())
+        target.writeBytes(ByteArray(data.size))
+        preparePart(target, identity("de", "lmt=2&expire=20"))
+        serve { from, to, _ -> slice(from, to) }
+        run()
+        assertEquals(0, asked.first().first)
+        assertArrayEquals(data, target.readBytes())
+        assertTrue(identity("de", "expire=1") != identity("de", "expire=2"))
     }
 
     @Test fun fetchesInChunksAndReportsProgress() {

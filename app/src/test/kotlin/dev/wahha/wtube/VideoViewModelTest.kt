@@ -1,10 +1,15 @@
 package dev.wahha.wtube
 
+import androidx.lifecycle.viewModelScope
 import dev.wahha.wtube.data.Comment
 import dev.wahha.wtube.data.MembersOnly
 import dev.wahha.wtube.data.PageOf
 import dev.wahha.wtube.data.VideoDetails
 import dev.wahha.wtube.data.VideoItem
+import dev.wahha.wtube.data.account.Account
+import dev.wahha.wtube.data.account.Session
+import dev.wahha.wtube.data.innertube.LikeStatus
+import dev.wahha.wtube.data.innertube.VideoState
 import dev.wahha.wtube.data.innertube.Watch
 import dev.wahha.wtube.data.innertube.WatchVideo
 import dev.wahha.wtube.ui.video.VideoSource
@@ -12,6 +17,8 @@ import dev.wahha.wtube.ui.video.VideoViewModel
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
@@ -31,7 +38,11 @@ import java.io.IOException
 @OptIn(ExperimentalCoroutinesApi::class)
 class VideoViewModelTest {
     @Before fun main() = Dispatchers.setMain(UnconfinedTestDispatcher())
-    @After fun reset() = Dispatchers.resetMain()
+    @After fun reset() {
+        vm.viewModelScope.cancel()
+        runBlocking { Account.save(null) }
+        Dispatchers.resetMain()
+    }
 
     private class FakeSource : VideoSource {
         val fetched = mutableListOf<String>()
@@ -51,13 +62,33 @@ class VideoViewModelTest {
             return VideoDetails(item, "", likes = 1, subscribers = 1, uploadedAt = null, related = emptyList(), chapters = emptyList(), storyboard = emptyList())
         }
 
-        override suspend fun watch(id: String) = Watch(state = null, commentsToken = null, video = WatchVideo("title $id", "c", "https://www.youtube.com/channel/UCx"))
+        override suspend fun watch(id: String) = Watch(
+            state = Account.active?.let { VideoState(LikeStatus.LIKE, "c", it.authUser == 0) },
+            commentsToken = null,
+            video = WatchVideo("title $id", "c", "https://www.youtube.com/channel/UCx"),
+        )
         override suspend fun comments(id: String, page: Page?) = PageOf<Comment>(emptyList(), null)
         override suspend fun dislikes(id: String) = 5L
     }
 
     private val source = FakeSource()
-    private val vm = VideoViewModel(source)
+    private val vm by lazy { VideoViewModel(source) }
+
+    @Test
+    fun switchingAccountsRefreshesActionsWithoutRestartingTheVideo() = runBlocking {
+        Account.save(Session("SID=a"))
+        vm.open("a")
+        vm.playStarted()
+        val comments = vm.comments
+        assertEquals(true, vm.state?.subscribed)
+        Account.save(Session("SID=a", authUser = 1))
+        assertEquals(false, vm.state?.subscribed)
+        assertTrue(comments !== vm.comments)
+        Account.signOut()
+        assertNull(vm.state)
+        assertFalse(vm.playPending)
+        assertEquals(listOf("a"), source.fetched)
+    }
 
     @Test
     fun openLoadsThePageAndAsksToPlay() {

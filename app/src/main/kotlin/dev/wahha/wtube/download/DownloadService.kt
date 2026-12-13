@@ -24,6 +24,7 @@ import dev.wahha.wtube.data.Http
 import dev.wahha.wtube.data.StreamServers
 import dev.wahha.wtube.data.YouTube
 import dev.wahha.wtube.data.errorDetail
+import dev.wahha.wtube.data.writeAtomically
 import dev.wahha.wtube.player.VideoCodec
 import dev.wahha.wtube.player.YoutubeRequests
 import dev.wahha.wtube.player.sameLanguage
@@ -37,19 +38,24 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import okhttp3.Call
+import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.Request
 import okhttp3.Response
 import org.schabi.newpipe.extractor.stream.AudioStream
 import org.schabi.newpipe.extractor.stream.AudioTrackType
 import org.schabi.newpipe.extractor.stream.DeliveryMethod
+import org.schabi.newpipe.extractor.stream.Stream
 import org.schabi.newpipe.extractor.stream.StreamInfo
 import org.schabi.newpipe.extractor.stream.VideoStream
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
 import java.nio.ByteBuffer
+import java.security.MessageDigest
 import org.schabi.newpipe.extractor.MediaFormat as StreamFormat
 
 /** A choice in the download sheet: the video at [height] (H.264 + AAC in MP4), or its sound alone; [bytes] approximate. */
@@ -166,9 +172,11 @@ class DownloadService : Service() {
         while (true) {
             val download = Downloads.claim() ?: if (finished()) return else continue
             try {
-                fetchWithRetry(download)
-                // A pause during the muxing comes too late: it is done now.
-                Downloads.update(download) { it.copy(state = DownloadState.DONE, bytes = it.total) }
+                fileWork.withLock {
+                    ensureWanted(download)
+                    fetchWithRetry(download)
+                    Downloads.discardParts(download)
+                }
             } catch (e: CancellationException) {
                 // The service itself is stopping: this one stays for the next start.
                 currentCoroutineContext().ensureActive()
@@ -181,6 +189,8 @@ class DownloadService : Service() {
                     ErrorLog.note("[download] failed: ${errorDetail(e)}")
                     Downloads.update(download) { it.copy(state = DownloadState.FAILED, error = errorDetail(e)) }
                 }
+            } finally {
+                if (Downloads.find(download.key)?.addedAt != download.addedAt) Downloads.discardParts(download)
             }
         }
     }
@@ -223,7 +233,7 @@ class DownloadService : Service() {
     }
 
     private suspend fun fetch(download: Download) {
-        val (videoPart, audioPart) = Downloads.partsOf(download).let { it[1] to it[2] }
+        val (_, videoPart, audioPart, tmp) = Downloads.partsOf(download)
         File(download.file).parentFile?.mkdirs()
         var info = YouTube.streamInfo(download.video.id)
         var refreshed = false
@@ -233,8 +243,8 @@ class DownloadService : Service() {
             val total = length(audio) + (video?.let(::length) ?: 0)
             Downloads.update(download) { it.copy(total = total, quality = video?.height ?: it.quality) }
             try {
-                video?.let { part(download, it.content, length(it), videoPart, offset = 0, total) }
-                part(download, audio.content, length(audio), audioPart, offset = video?.let(::length) ?: 0, total)
+                video?.let { part(download, it, videoPart, offset = 0, total) }
+                part(download, audio, audioPart, offset = video?.let(::length) ?: 0, total)
                 break
             } catch (e: ExpiredException) {
                 // Stream URLs live a few hours; a download resumed later needs fresh ones, once.
@@ -244,19 +254,27 @@ class DownloadService : Service() {
                 info = YouTube.streamInfo(download.video.id)
             }
         }
-        val out = File(download.file)
+        ensureWanted(download)
         if (download.audioOnly) {
-            if (!audioPart.renameTo(out)) throw IOException("Could not move the finished file")
+            Downloads.publish(download, audioPart)
         } else {
             notify(download, total = 0, bytes = 0, muxing = true)
-            mux(videoPart, audioPart, out)
-            videoPart.delete()
-            audioPart.delete()
+            try {
+                mux(videoPart, audioPart, tmp)
+                ensureWanted(download)
+                Downloads.publish(download, tmp)
+            } finally {
+                tmp.delete()
+            }
         }
     }
 
-    /** Appends bytes of [url] to [target] until it holds [length] of them; [offset] places them in the overall progress. */
-    private suspend fun part(download: Download, url: String, length: Long, target: File, offset: Long, total: Long) {
+    private suspend fun part(download: Download, stream: Stream, target: File, offset: Long, total: Long) {
+        ensureWanted(download)
+        val url = stream.content
+        val length = length(stream)
+        val identity = partIdentity(download.video.id, stream.itagItem?.id, (stream as? AudioStream)?.audioTrackId, length, url)
+        preparePart(target, identity)
         downloadRange(Http.calls, url, length, target, CHUNK_BYTES, { link, from, to ->
             YoutubeRequests.rangeRequest(StreamServers.pick(link, Http.route), from, to)
         }, ensureAlive = { ensureWanted(download) }) { position ->
@@ -297,6 +315,8 @@ class DownloadService : Service() {
     }
 
     private companion object {
+        // A stopped service may still be returning from blocking I/O when its successor starts.
+        val fileWork = Mutex()
         const val TAG = "Downloads"
         const val CHANNEL = "downloads"
         const val ACTION_PAUSE = "dev.wahha.wtube.download.PAUSE"
@@ -307,12 +327,32 @@ class DownloadService : Service() {
     }
 }
 
+/** Signed URLs rotate. Only resume across URLs with the same stable last-modified marker. */
+internal fun partIdentity(id: String, itag: Int?, track: String?, length: Long, url: String): String {
+    val modified = url.toHttpUrl().queryParameter("lmt")?.toLongOrNull()?.takeIf { it > 0 }
+    val version = if (modified != null && itag != null) modified.toString() else url
+    val key = listOf(id, itag, track, length, version).joinToString("\u0000")
+    // Never persist the signed URL itself.
+    return MessageDigest.getInstance("SHA-256").digest(key.toByteArray()).joinToString("") { "%02x".format(it) }
+}
+
+internal fun preparePart(target: File, identity: String) {
+    val marker = File("${target.path}.id")
+    if (marker.isFile && marker.readText() == identity) return
+    if (target.exists() && !target.delete()) throw IOException("Could not reset partial download")
+    writeAtomically(marker, identity)
+}
+
 /** Copies the samples of the picture and sound files into one MP4, as they are: no re-encoding. */
-internal fun mux(video: File, audio: File, out: File) {
-    val tmp = File(out.path + ".tmp")
+private fun mux(video: File, audio: File, tmp: File) {
     val muxer = MediaMuxer(tmp.path, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
-    val sources = listOf(video, audio).map { file -> MediaExtractor().apply { setDataSource(file.path) } }
+    val sources = mutableListOf<MediaExtractor>()
     try {
+        for (file in listOf(video, audio)) {
+            val source = MediaExtractor()
+            sources += source
+            source.setDataSource(file.path)
+        }
         val tracks = sources.map { extractor ->
             extractor.selectTrack(0)
             muxer.addTrack(extractor.getTrackFormat(0))
@@ -335,14 +375,10 @@ internal fun mux(video: File, audio: File, out: File) {
             extractor.advance()
         }
         muxer.stop()
-    } catch (e: Exception) {
-        tmp.delete()
-        throw e
     } finally {
         sources.forEach { it.release() }
         muxer.release()
     }
-    if (!tmp.renameTo(out)) throw IOException("Could not move the finished file")
 }
 
 /** The stream URL is no longer accepted (googlevideo answered 403). */
@@ -367,8 +403,8 @@ internal suspend fun downloadRange(
     ensureAlive: suspend () -> Unit = {},
     onProgress: suspend (Long) -> Unit = {},
 ) {
-    var position = target.length().coerceAtMost(length)
-    if (target.length() > length) target.delete().also { position = 0 }
+    if (target.length() > length && !target.delete()) throw IOException("Could not reset oversized part")
+    var position = target.length()
     FileOutputStream(target, true).use { output ->
         while (position < length) {
             ensureAlive()
@@ -396,6 +432,7 @@ internal suspend fun downloadRange(
             onProgress(position)
         }
     }
+    if (target.length() != length) throw IOException("Incomplete download")
 }
 
 /**

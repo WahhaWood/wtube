@@ -6,6 +6,7 @@ import com.grack.nanojson.JsonParser
 import com.grack.nanojson.JsonParserException
 import com.grack.nanojson.JsonWriter
 import dev.wahha.wtube.data.Http
+import dev.wahha.wtube.data.Settings
 import dev.wahha.wtube.data.YouTubeLanguage
 import dev.wahha.wtube.data.account.Account
 import dev.wahha.wtube.data.account.Cookies
@@ -73,6 +74,7 @@ object InnerTube {
     /** A stats ping of the web player; it answers 204 with no body. The URL comes from a page, so it is checked before it is signed. */
     suspend fun ping(session: Session, url: String) = withContext(Dispatchers.IO) {
         val target = url.toHttpUrlOrNull()?.takeIf(::mayCarryAccount) ?: return@withContext
+        if (session !== Account.active || !Settings.current.value.reportWatching) return@withContext
         execute(session, Request.Builder().url(target).get().signedBy(session).build())
         Unit
     }

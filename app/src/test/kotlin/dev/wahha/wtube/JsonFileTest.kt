@@ -3,6 +3,7 @@ package dev.wahha.wtube
 import android.content.ContextWrapper
 import dev.wahha.wtube.data.History
 import dev.wahha.wtube.data.HistoryEntry
+import dev.wahha.wtube.data.JsonFile
 import dev.wahha.wtube.data.VideoItem
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.joinAll
@@ -22,6 +23,23 @@ class JsonFileTest {
     @get:Rule val folder = TemporaryFolder()
 
     private val json = Json { ignoreUnknownKeys = true }
+
+    @Test fun restoreWaitsForDiskAndDoesNotPublishFailedWrites() = runBlocking {
+        var current = "old"
+        val file = File(folder.newFolder(), "test.json")
+        val disk = JsonFile("test", String.serializer()) { current }
+        disk.load(file) { current = it ?: "initial" }
+        disk.replace("new") { current = it }
+        assertEquals("new", current)
+        assertEquals("new", json.decodeFromString<String>(file.readText()))
+
+        // Make the destination unusable for the next atomic replacement.
+        assertTrue(file.delete())
+        assertTrue(file.mkdir())
+        val result = runCatching { disk.replace("lost") { current = it } }
+        assertTrue(result.isFailure)
+        assertEquals("new", current)
+    }
 
     private fun video(id: String) =
         VideoItem(id, "t", null, "c", null, null, duration = 60, views = 1, uploaded = null, isLive = false)
