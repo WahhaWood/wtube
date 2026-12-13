@@ -40,6 +40,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
@@ -78,7 +79,7 @@ private val BlobHeight = 56.dp
 // Room between the capsule's rounded end and the pill on the first/last tab.
 private val BarInset = 6.dp
 
-class GlassTab(val label: String, val icon: ImageVector)
+class GlassTab(val label: String, val icon: ImageVector, val tag: String? = null)
 
 /**
  * iOS 26-style liquid tab bar, three layers bottom to top: the dark glass capsule, a frosted blob that
@@ -258,6 +259,7 @@ private fun LiquidGlassTab(tab: GlassTab, selected: Boolean, width: Dp, onClick:
     Column(
         Modifier
             .width(width)
+            .then(tab.tag?.let { Modifier.testTag(it) } ?: Modifier)
             .fillMaxHeight()
             .clip(CapsuleShape)
             .clickable(interactionSource = null, indication = null, role = Role.Tab, onClick = onClick)

@@ -23,30 +23,30 @@ class BaselineProfileGenerator {
     fun startup() = rule.collect(packageName = "dev.wahha.wtube.bp", includeInStartupProfile = true) {
         pressHome()
         startActivityAndWait()
-        device.wait(Until.hasObject(By.desc("Поиск")), TIMEOUT_MS)
+        check(device.wait(Until.hasObject(By.res("tab_search")), TIMEOUT_MS))
     }
 
     @Test
     fun generate() = rule.collect(packageName = "dev.wahha.wtube.bp", includeInStartupProfile = false) {
         pressHome()
         startActivityAndWait()
-        device.wait(Until.hasObject(By.desc("Поиск")), TIMEOUT_MS)
+        check(device.wait(Until.hasObject(By.res("tab_search")), TIMEOUT_MS))
 
-        device.findObject(By.desc("Поиск")).click()
-        val field = device.wait(Until.findObject(By.clazz("android.widget.EditText")), TIMEOUT_MS)
+        device.findObject(By.res("tab_search")).click()
+        val field = checkNotNull(device.wait(Until.findObject(By.clazz("android.widget.EditText")), TIMEOUT_MS))
         field.text = "lofi girl"
         device.pressEnter()
         // Gboard asks about the stylus on its first use.
-        device.wait(Until.findObject(By.text("Cancel")), 1_000)?.click()
-        device.wait(Until.hasObject(By.textContains("просмотров")), TIMEOUT_MS)
+        device.wait(Until.findObject(By.res("android", "button2")), 1_000)?.click()
+        check(device.wait(Until.hasObject(By.res("video_card")), TIMEOUT_MS))
         device.pressBack() // the keyboard
 
         // Found anew each time: Compose replaces the node as the list scrolls.
         repeat(3) { device.findObject(By.scrollable(true)).fling(Direction.DOWN) }
         repeat(3) { device.findObject(By.scrollable(true)).fling(Direction.UP) }
 
-        device.findObject(By.textContains("просмотров")).click()
-        device.wait(Until.hasObject(By.text("Комментарии")), TIMEOUT_MS)
+        device.findObject(By.res("video_card")).click()
+        check(device.wait(Until.hasObject(By.res("video_details")), TIMEOUT_MS))
         device.waitForIdle()
         device.pressBack() // into the mini player
         device.waitForIdle()
@@ -57,15 +57,15 @@ class BaselineProfileGenerator {
     fun shorts() = rule.collect(packageName = "dev.wahha.wtube.bp", includeInStartupProfile = false) {
         pressHome()
         startActivityAndWait()
-        device.wait(Until.hasObject(By.text("Шортсы")), TIMEOUT_MS)
-        device.findObject(By.text("Шортсы")).click()
-        device.wait(Until.hasObject(By.desc("Поделиться")), TIMEOUT_MS)
+        check(device.wait(Until.hasObject(By.res("tab_shorts")), TIMEOUT_MS))
+        device.findObject(By.res("tab_shorts")).click()
+        check(device.wait(Until.hasObject(By.res("short_playback")), TIMEOUT_MS))
         device.waitForIdle()
         repeat(2) {
             val w = device.displayWidth
             val h = device.displayHeight
             device.swipe(w / 2, h * 3 / 4, w / 2, h / 4, 12)
-            device.wait(Until.hasObject(By.desc("Поделиться")), TIMEOUT_MS)
+            check(device.wait(Until.hasObject(By.res("short_playback")), TIMEOUT_MS))
             device.waitForIdle()
         }
     }

@@ -13,7 +13,7 @@ import java.time.ZoneId
 import java.util.Locale
 
 class WatchStatsTest {
-    private val today = 20_000L
+    private val today = WatchStats.dayOf(System.currentTimeMillis())
 
     private fun entry(day: Long, id: String, seconds: Long, channel: String? = "C$id", url: String? = "u$id") =
         StatsEntry(day, id, "T$id", channel, url, seconds)

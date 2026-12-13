@@ -39,6 +39,8 @@ object History {
     /** False until the file is read: an empty [entries] before that means "unknown", not "nothing watched". */
     val loaded: StateFlow<Boolean> = loadedState.asStateFlow()
 
+    internal suspend fun awaitLoaded() = disk.awaitLoaded()
+
     fun init(context: Context) {
         disk.load(File(context.filesDir, "history.json")) { fromFile ->
             // Entries recorded before the file finished loading go on top.
@@ -65,7 +67,7 @@ object History {
 
     fun entryOf(id: String): HistoryEntry? = state.value.firstOrNull { it.video.id == id }
 
-    fun clear() = change { emptyList() }
+    fun clear() = disk.overwrite { state.value = emptyList() }
 
     /** The whole history at once (a restored backup). */
     suspend fun replace(entries: List<HistoryEntry>) = disk.replace(entries.distinctBy { it.video.id }.take(MAX_ENTRIES)) { state.value = it }

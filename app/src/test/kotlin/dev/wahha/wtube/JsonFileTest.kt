@@ -24,6 +24,16 @@ class JsonFileTest {
 
     private val json = Json { ignoreUnknownKeys = true }
 
+    @Test fun clearBeforeInitialReadDoesNotMergeOldData() = runBlocking {
+        var current = "old"
+        val file = File(folder.newFolder(), "test.json").apply { writeText("\"old\"") }
+        val disk = JsonFile("test", String.serializer()) { current }
+        disk.overwrite { current = "new" }
+        disk.load(file) { current = it ?: current }
+        disk.awaitLoaded()
+        assertEquals("new", current)
+    }
+
     @Test fun restoreWaitsForDiskAndDoesNotPublishFailedWrites() = runBlocking {
         var current = "old"
         val file = File(folder.newFolder(), "test.json")

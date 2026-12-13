@@ -36,6 +36,7 @@ data class VideoItem(
     val membersOnly: Boolean = false,
     /** A premiere or stream that has not started: nothing to play yet. */
     val upcoming: Boolean = false,
+    @kotlinx.serialization.Transient val occurrence: String? = null,
 ) : Item {
     override val url: String get() = watchUrl(id)
 }
@@ -138,8 +139,6 @@ class PlaylistDetails(
     val firstPage: ItemsPage,
     /** Null unless the signed-in account may change this playlist. */
     val editing: PlaylistEditing? = null,
-    /** Where each video of [firstPage] stands in the playlist, by video id; only with [editing]. */
-    val setVideoIds: Map<String, String> = emptyMap(),
 )
 
 sealed interface LinkTarget {

@@ -268,11 +268,11 @@ fun PlayerSheet(
     // may be ahead of the page; the history takes the page.
     LaunchedEffect(details, vm.streamsReady, player, vm.playPending, vm.recordPending) {
         val id = vm.id
-        if (id != null && player != null && vm.playPending && (details != null || vm.streamsReady == id)) {
+        if (id != null && player != null && vm.playPending && (details?.item?.id == id || vm.streamsReady == id)) {
             vm.playStarted()
             connection.play(id)
         }
-        if (details != null && vm.recordPending) {
+        if (details != null && details.item.id == id && vm.recordPending) {
             vm.recorded()
             History.record(details.item)
         }

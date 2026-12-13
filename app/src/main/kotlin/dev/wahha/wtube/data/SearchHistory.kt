@@ -17,6 +17,8 @@ object SearchHistory {
 
     val queries: StateFlow<List<String>> = state.asStateFlow()
 
+    internal suspend fun awaitLoaded() = disk.awaitLoaded()
+
     fun init(context: Context) {
         disk.load(File(context.filesDir, "search_history.json")) { fromFile ->
             state.update { current -> (current + fromFile.orEmpty()).distinctBy { it.lowercase() } }
@@ -30,7 +32,7 @@ object SearchHistory {
 
     fun remove(query: String) = change { list -> list - query }
 
-    fun clear() = change { emptyList() }
+    fun clear() = disk.overwrite { state.value = emptyList() }
 
     /** All queries at once (a restored backup). */
     suspend fun replace(queries: List<String>) = disk.replace(queries.distinctBy { it.lowercase() }.take(MAX_ENTRIES)) { state.value = it }

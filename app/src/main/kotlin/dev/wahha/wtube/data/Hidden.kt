@@ -38,6 +38,8 @@ object Hidden {
 
     val items: StateFlow<HiddenItems> = state.asStateFlow()
 
+    internal suspend fun awaitLoaded() = disk.awaitLoaded()
+
     fun init(context: Context) {
         disk.load(File(context.filesDir, "hidden.json")) { fromFile ->
             state.update { current -> merge(current, fromFile ?: HiddenItems()) }
@@ -53,7 +55,7 @@ object Hidden {
 
     fun showChannel(url: String) = change { it.copy(channels = it.channels.filterNot { c -> channelKey(c.url) == channelKey(url) }) }
 
-    fun clear() = change { HiddenItems() }
+    fun clear() = disk.overwrite { state.value = HiddenItems() }
 
     /** Everything at once (a restored backup). */
     suspend fun replace(items: HiddenItems) = disk.replace(merge(items, HiddenItems())) { state.value = it }

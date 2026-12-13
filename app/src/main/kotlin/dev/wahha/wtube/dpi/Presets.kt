@@ -3,6 +3,7 @@ package dev.wahha.wtube.dpi
 import android.content.Context
 import android.util.Log
 import dev.wahha.wtube.BuildConfig
+import dev.wahha.wtube.data.writeAtomically
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
@@ -51,15 +52,19 @@ object Presets {
         }
 
     private fun fetch(context: Context, client: OkHttpClient, current: StrategyList, etag: String): Pair<Refresh, String?> {
-        val request = Request.Builder().url(URL).apply { if (etag.isNotEmpty()) header("If-None-Match", etag) }.build()
+        val file = cache(context)
+        val cached = runCatching { Strategies.parse(file.readText(), BuildConfig.VERSION_CODE) }.getOrNull()
+        val conditional = cached?.version == current.version && etag.isNotEmpty()
+        val request = Request.Builder().url(URL).apply { if (conditional) header("If-None-Match", etag) }.build()
         client.newCall(request).execute().use { response ->
-            if (response.code == 304) return Refresh.Unchanged to etag
+            if (response.code == 304 && conditional) return Refresh.Unchanged to etag
             if (!response.isSuccessful) throw IOException("HTTP ${response.code}")
             val text = response.body.string()
             val list = Strategies.parse(text, BuildConfig.VERSION_CODE) ?: return Refresh.Failed to null
             val newEtag = response.header("ETag")
-            if (list.version <= current.version) return Refresh.Unchanged to newEtag
-            cache(context).writeText(text)
+            if (list.version < current.version) return Refresh.Unchanged to null
+            writeAtomically(file, text)
+            if (list.version == current.version) return Refresh.Unchanged to newEtag
             return Refresh.Updated(list) to newEtag
         }
     }

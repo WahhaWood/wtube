@@ -69,6 +69,8 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.testTagsAsResourceId
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
@@ -95,6 +97,7 @@ import dev.wahha.wtube.data.Settings
 import dev.wahha.wtube.data.Updates
 import dev.wahha.wtube.player.LocalPlayerConnection
 import dev.wahha.wtube.player.LocalPlayerState
+import dev.wahha.wtube.player.PlayQueue
 import dev.wahha.wtube.player.rememberPlayerState
 import dev.wahha.wtube.ui.account.LoginScreen
 import dev.wahha.wtube.ui.channel.ChannelScreen
@@ -220,6 +223,22 @@ fun WTubeApp(deepLink: LinkTarget? = null, onDeepLinkHandled: () -> Unit = {}) {
     val video: VideoViewModel = viewModel()
     val scope = rememberCoroutineScope()
     Notices.Host()
+    val failed by PlayQueue.failed.collectAsStateWithLifecycle()
+    failed?.let { item ->
+        AlertDialog(
+            onDismissRequest = PlayQueue::cancelSelection,
+            text = { Text(stringResource(R.string.queue_failed, item.title)) },
+            confirmButton = {
+                TextButton(onClick = { PlayQueue.select(item); video.open(item.id) }) { Text(stringResource(R.string.retry)) }
+            },
+            dismissButton = {
+                TextButton(onClick = {
+                    PlayQueue.remove(item.id)
+                    PlayQueue.items.value.firstOrNull()?.let { video.open(PlayQueue.select(it).id) }
+                }) { Text(stringResource(R.string.queue_skip_failed)) }
+            },
+        )
+    }
     UpdateOffer()
     val sheet = remember { PlayerSheetState(scope) }
 
@@ -334,7 +353,7 @@ fun WTubeApp(deepLink: LinkTarget? = null, onDeepLinkHandled: () -> Unit = {}) {
         LocalBottomInset provides bottomInset,
         LocalVideoCovering provides (sheetOpen && sheet.expanded),
     ) {
-        BoxWithConstraints(Modifier.fillMaxSize().background(background)) {
+        BoxWithConstraints(Modifier.fillMaxSize().background(background).semantics { testTagsAsResourceId = true }) {
             val windowLayout = remember(maxWidth, maxHeight) { WindowLayout(maxWidth, maxHeight) }
             CompositionLocalProvider(LocalWindowLayout provides windowLayout) {
                 val capsuleBudget = maxWidth - BarEdgePadding * 2 - SearchGap - SearchSize
@@ -508,7 +527,7 @@ private fun GlassBottomBar(
     modifier: Modifier = Modifier,
 ) {
     val home = GlassTab(stringResource(R.string.tab_home), WIcons.Home)
-    val shorts = GlassTab(stringResource(R.string.tab_shorts), WIcons.SwipeVertical)
+    val shorts = GlassTab(stringResource(R.string.tab_shorts), WIcons.SwipeVertical, "tab_shorts")
     val subscriptions = GlassTab(stringResource(R.string.tab_subscriptions), WIcons.Subscriptions)
     val library = GlassTab(stringResource(R.string.tab_library), WIcons.VideoLibrary)
     val glassTabs = tabs.map {

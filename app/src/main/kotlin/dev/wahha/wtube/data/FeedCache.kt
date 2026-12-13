@@ -41,7 +41,18 @@ interface ListSlot<T> {
 class PlaylistHead(val name: String, val thumbnail: String?, val uploader: String?, val count: Long)
 
 @Serializable
-internal class StoredFeed(val version: Int, val savedAt: Long, val items: List<Item>, val playlist: PlaylistHead? = null)
+internal class StoredFeed(
+    val version: Int,
+    val savedAt: Long,
+    val items: List<Item>,
+    val playlist: PlaylistHead? = null,
+    val occurrences: Map<Int, String> = emptyMap(),
+) {
+    // Playlist positions belong to the feed cache only. Never include them in history or backups.
+    fun rows() = items.mapIndexed { index, item ->
+        if (item is VideoItem && index in occurrences) item.copy(occurrence = occurrences[index]) else item
+    }
+}
 
 /**
  * The files behind [FeedCache]: `<account>/<feed>.json` and `<account>/playlists/<hash>.json` under [root].
@@ -62,7 +73,9 @@ internal class FeedFiles(private val root: File) {
     fun write(account: String, feed: String, items: List<Item>, savedAt: Long, playlist: PlaylistHead? = null) {
         val file = File(root, "$account/$feed.json")
         file.parentFile?.mkdirs()
-        writeAtomically(file, json.encodeToString(StoredFeed.serializer(), StoredFeed(VERSION, savedAt, items.take(MAX_CACHED_ITEMS), playlist)))
+        val rows = items.take(MAX_CACHED_ITEMS)
+        val occurrences = rows.mapIndexedNotNull { index, item -> (item as? VideoItem)?.occurrence?.let { index to it } }.toMap()
+        writeAtomically(file, json.encodeToString(StoredFeed.serializer(), StoredFeed(VERSION, savedAt, rows, playlist, occurrences)))
         if (feed.startsWith("$PLAYLISTS/")) {
             file.parentFile?.listFiles()?.sortedByDescending { it.lastModified() }?.drop(MAX_PLAYLISTS)?.forEach { it.delete() }
         }
@@ -112,6 +125,8 @@ object FeedCache {
     // One at a time, in order: a later write of a list always lands last, and a purge cannot meet a write.
     private val serial = Dispatchers.IO.limitedParallelism(1)
     private val scope = CoroutineScope(SupervisorJob() + serial)
+    @Volatile private var generation = 0L
+    @Volatile private var homeGeneration = 0L
     private var files: FeedFiles? = null
     private var context: Context? = null
 
@@ -127,7 +142,7 @@ object FeedCache {
             // The signed-out home is built from the history: it goes with the history.
             History.loaded.first { it }
             History.entries.map { it.isEmpty() }.distinctUntilChanged().filter { it }
-                .onEach { files.delete(FeedFiles.ANONYMOUS, HOME) }
+                .onEach { homeGeneration++; files.delete(FeedFiles.ANONYMOUS, HOME) }
                 .launchIn(this)
         }
     }
@@ -144,15 +159,21 @@ object FeedCache {
 
     suspend fun size(): Long = withContext(serial) { files?.size() ?: 0L }
 
-    suspend fun clear() = withContext(serial) { files?.clear() ?: Unit }
+    suspend fun clear() = withContext(serial) { generation++; files?.clear() ?: Unit }
 
     private fun slot(account: String, feed: String, head: () -> PlaylistHead? = { null }): ListSlot<Item>? {
         val files = files ?: return null
+        val created = generation
+        val home = homeGeneration
         return object : ListSlot<Item> {
+            private fun valid() = created == generation &&
+                (feed != HOME || account != FeedFiles.ANONYMOUS || home == homeGeneration && History.entries.value.isNotEmpty())
+
             override val id = "$account/$feed"
 
             override suspend fun read(): Cached<Item>? = withContext(serial) {
-                files.read(account, feed)?.let { Cached(it.items, it.savedAt, it.playlist) }
+                if (!valid()) return@withContext null
+                files.read(account, feed)?.let { Cached(it.rows(), it.savedAt, it.playlist) }
             }
 
             override fun write(items: List<Item>) {
@@ -160,6 +181,7 @@ object FeedCache {
                 val now = System.currentTimeMillis()
                 scope.launch {
                     // An answer that arrives after the user left the account must not bring its folder back.
+                    if (!valid()) return@launch
                     if (account != FeedFiles.ANONYMOUS && account != accountKey(Account.active)) return@launch
                     runCatching { files.write(account, feed, items, now, playlist) }
                         .onFailure { Log.w("FeedCache", "Could not save $feed (${it.javaClass.simpleName})") }

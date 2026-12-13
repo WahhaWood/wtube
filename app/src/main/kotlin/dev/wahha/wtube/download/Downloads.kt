@@ -6,6 +6,7 @@ import android.content.Intent
 import android.os.Environment
 import android.util.Log
 import androidx.core.content.ContextCompat
+import dev.wahha.wtube.R
 import dev.wahha.wtube.data.JsonFile
 import dev.wahha.wtube.data.VideoItem
 import dev.wahha.wtube.data.movedBefore
@@ -18,6 +19,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.builtins.ListSerializer
 import java.io.File
@@ -130,11 +132,33 @@ object Downloads {
         startService()
     }
 
+    /** Check file availability off the main thread without overwriting a newer attempt. */
+    suspend fun reconcile() {
+        disk.awaitLoaded()
+        val context = app ?: return
+        val checked = withContext(Dispatchers.IO) {
+            state.value.filter { it.state == DownloadState.DONE }.associateWith { entry ->
+                val file = File(entry.file)
+                val size = file.length()
+                when {
+                    size > 0 && file.isFile && file.canRead() -> entry.copy(bytes = size, error = null)
+                    !file.path.startsWith(context.filesDir.path + "/") &&
+                        runCatching { Environment.getExternalStorageState(file) }.getOrNull() !in
+                        setOf(Environment.MEDIA_MOUNTED, Environment.MEDIA_MOUNTED_READ_ONLY) ->
+                        entry.copy(error = context.getString(R.string.download_storage))
+                    else -> entry.copy(state = DownloadState.FAILED, error = context.getString(R.string.download_missing))
+                }
+            }
+        }
+        change { list -> list.map { checked[it] ?: it } }
+    }
+
     /**
      * Queues a whole list (a playlist) at up to [quality], fetched in the list's order and shown in it.
      * Videos already saved or on their way are left alone; failed ones are queued again. Returns how many were queued.
      */
-    fun enqueueAll(videos: List<VideoItem>, audioOnly: Boolean, quality: Int): Int {
+    suspend fun enqueueAll(videos: List<VideoItem>, audioOnly: Boolean, quality: Int): Int {
+        reconcile()
         val now = System.currentTimeMillis()
         val kept = state.value.filter { it.state != DownloadState.FAILED }.mapTo(HashSet()) { it.key }
         // Later in the list = added later, so the queue takes them in order.
@@ -200,7 +224,7 @@ object Downloads {
 
     /** The finished download of [videoId] (its picture with sound, or the sound alone), if its file is there. */
     fun finished(videoId: String, audioOnly: Boolean): Download? =
-        find(Download.key(videoId, audioOnly))?.takeIf { it.state == DownloadState.DONE && File(it.file).exists() }
+        find(Download.key(videoId, audioOnly))?.takeIf { it.state == DownloadState.DONE && File(it.file).length() > 0 && File(it.file).canRead() }
 
     /** Puts the running download back in the queue, parts kept: the service was stopped by the system. */
     internal fun requeueRunning() = change { list -> list.afterRestart() }

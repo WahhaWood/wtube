@@ -29,9 +29,10 @@ import kotlinx.coroutines.CoroutineScope
  */
 class ShortsPlayers(context: Context, scope: CoroutineScope) {
     private val connectivity = context.getSystemService<ConnectivityManager>()
+    private val sources = YoutubeMediaSourceFactory { !prefetch }
     private val players = List(SLOTS) {
         ExoPlayer.Builder(context)
-            .setMediaSourceFactory(YoutubeMediaSourceFactory())
+            .setMediaSourceFactory(sources)
             // Taking audio focus pauses the regular video in the mini player, as one sound at a time should.
             .setAudioAttributes(AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build(), true)
             .setHandleAudioBecomingNoisy(true)
@@ -45,12 +46,15 @@ class ShortsPlayers(context: Context, scope: CoroutineScope) {
     /** The video id each player holds, by slot; state, so a page shows the video once its player has it. */
     private val bound = mutableStateListOf<String?>(*arrayOfNulls(SLOTS))
 
+    val prefetch get() = connectivity?.isActiveNetworkMetered == false
+
     fun at(index: Int): ExoPlayer = players[index.mod(SLOTS)]
 
     fun holds(index: Int, id: String): Boolean = bound[index.mod(SLOTS)] == id
 
     /** Loads short [id] into page [index]'s player, paused; its stream info must be in [YouTube]'s cache. */
-    fun bind(index: Int, id: String) {
+    suspend fun bind(index: Int, id: String) {
+        sources.prepare(YouTube.streamInfo(id))
         val slot = index.mod(SLOTS)
         if (bound[slot] == id) return
         bound[slot] = id

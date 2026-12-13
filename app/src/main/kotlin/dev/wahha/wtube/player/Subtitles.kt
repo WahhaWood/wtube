@@ -8,7 +8,11 @@ import androidx.media3.datasource.ByteArrayDataSource
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.TransferListener
+import dev.wahha.wtube.R
 import dev.wahha.wtube.data.Http
+import dev.wahha.wtube.ui.components.Notices
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import okhttp3.Request
 import org.schabi.newpipe.extractor.stream.SubtitlesStream
 
@@ -48,15 +52,42 @@ private const val FETCH_ATTEMPTS = 3
  * (`tlang`) answers 429 without a PO token, so a translated track is the original one translated
  * on the device ([translateOnDevice]); finished translations are kept for the next time the track is picked.
  */
-fun fetchSubtitles(url: String): String {
-    val target = Regex("[?&]tlang=([^&]*)").find(url)?.groupValues?.get(1) ?: return fetchTrack(url)
+fun fetchSubtitles(url: String): String = fetchSubtitles(url) {}
+
+internal enum class CaptionStatus(val message: Int) {
+    Network(R.string.caption_network),
+    Empty(R.string.caption_empty),
+    Unsupported(R.string.caption_unsupported),
+    Translating(R.string.caption_loading),
+    ModelFailed(R.string.caption_model_failed),
+}
+
+internal object CaptionFeedback {
+    private val current = MutableStateFlow<Pair<String, CaptionStatus>?>(null)
+    val status = current.asStateFlow()
+
+    fun show(id: String, status: CaptionStatus?) {
+        current.value = status?.let { id to it }
+        status?.let { Notices.show(it.message) }
+    }
+}
+
+private fun fetchSubtitles(url: String, report: (CaptionStatus) -> Unit): String {
+    fun load(link: String): String {
+        val text = fetchTrack(link)
+        if (text == EMPTY_VTT) report(CaptionStatus.Network) else if ("-->" !in text) report(CaptionStatus.Empty)
+        return text
+    }
+    val target = Regex("[?&]tlang=([^&]*)").find(url)?.groupValues?.get(1) ?: return load(url)
     synchronized(translations) { translations[url] }?.let { return it }
     val source = Regex("[?&]lang=([^&]*)").find(url)?.groupValues?.get(1) ?: return EMPTY_VTT
-    val original = fetchTrack(url.replace(Regex("&tlang=[^&]*"), ""))
-    if (original == EMPTY_VTT) return EMPTY_VTT
+    val original = load(url.replace(Regex("&tlang=[^&]*"), ""))
+    if ("-->" !in original) return EMPTY_VTT
+    report(CaptionStatus.Translating)
     return runCatching { translateOnDevice(original, source, target) }
         .onSuccess { synchronized(translations) { translations[url] = it } }
         .getOrElse {
+            report(if (it is IllegalArgumentException) CaptionStatus.Unsupported else CaptionStatus.ModelFailed)
             Log.w("WTubeSubtitles", "Translating the caption track failed", it)
             EMPTY_VTT
         }
@@ -105,13 +136,18 @@ private fun fetchTrack(url: String): String {
  * of a merged text source would otherwise stop the whole video with a source error.
  */
 @OptIn(UnstableApi::class)
-class SubtitleDataSource : DataSource {
+class SubtitleDataSource(private val videoId: String) : DataSource {
     private var delegate: ByteArrayDataSource? = null
     private var uri: Uri? = null
 
     override fun open(dataSpec: DataSpec): Long {
         uri = dataSpec.uri
-        val source = ByteArrayDataSource(fetchSubtitles(dataSpec.uri.toString()).toByteArray())
+        CaptionFeedback.show(videoId, null)
+        val text = fetchSubtitles(dataSpec.uri.toString()) { status ->
+            if (!Thread.currentThread().isInterrupted) CaptionFeedback.show(videoId, status)
+        }
+        if ("-->" in text) CaptionFeedback.show(videoId, null)
+        val source = ByteArrayDataSource(text.toByteArray())
         delegate = source
         return source.open(dataSpec)
     }

@@ -53,7 +53,7 @@ fun QueueSheet(onDismiss: () -> Unit) {
     val reorder = rememberListReorder(listState, queue, VideoItem::id) { moved, before -> PlayQueue.move(moved.id, before?.id) }
 
     fun play(video: VideoItem) {
-        PlayQueue.remove(video.id)
+        PlayQueue.select(video)
         onDismiss()
         nav.openVideo(video.id)
     }

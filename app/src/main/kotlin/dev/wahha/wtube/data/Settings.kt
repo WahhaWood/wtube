@@ -13,15 +13,19 @@ import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import dev.wahha.wtube.R
+import dev.wahha.wtube.ui.components.Notices
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.Serializable
 
 @Serializable
@@ -181,29 +185,81 @@ object Settings {
     /** Whether [current] holds the stored settings yet, not the defaults. */
     val loaded: StateFlow<Boolean> = mutableLoaded.asStateFlow()
 
+    private val writes = Channel<suspend () -> Unit>(Channel.UNLIMITED)
+    private val disabled = mutableMapOf<Preferences.Key<Boolean>, Any>()
+    private var persisted = AppSettings()
+
+    @Synchronized
+    private fun publish(settings: AppSettings = persisted) {
+        persisted = settings
+        state.value = settings.copy(
+            saveHistory = settings.saveHistory && SaveHistory !in disabled,
+            reportWatching = settings.reportWatching && ReportWatching !in disabled,
+            showDislikes = settings.showDislikes && ShowDislikes !in disabled,
+            sponsorBlock = settings.sponsorBlock && SponsorBlockOn !in disabled,
+            deArrow = settings.deArrow && DeArrowOn !in disabled,
+            updateCheck = settings.updateCheck && UpdateCheck !in disabled,
+        )
+    }
+
     fun init(context: Context) {
         val store = context.applicationContext.dataStore.also { store = it }
-        // The first activity takes its language from here as it attaches, before any coroutine would have run.
-        runCatching { runBlocking { store.data.first() } }.onSuccess {
-            state.value = it.toSettings()
-            mutableLoaded.value = true
-        }
+        publish(AppSettings(saveHistory = false, reportWatching = false, showDislikes = false, sponsorBlock = false, updateCheck = false))
         scope.launch {
-            store.data.collect {
-                state.value = it.toSettings()
-                mutableLoaded.value = true
+            try {
+                publish(store.data.first().toSettings())
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                publish(state.value)
+                Notices.show(R.string.settings_write_failed)
+            }
+            mutableLoaded.value = true
+            for (write in writes) write()
+        }
+    }
+
+    @Synchronized
+    fun <T> set(key: Preferences.Key<T>, value: T) {
+        val store = store ?: return
+        val privacy = listOf(SaveHistory, ReportWatching, ShowDislikes, SponsorBlockOn, DeArrowOn, UpdateCheck).firstOrNull { it == key }
+        val token = if (value == false) Any() else privacy?.let { disabled[it] }
+        if (privacy != null && value == false) {
+            disabled[privacy] = checkNotNull(token)
+            publish()
+        }
+        writes.trySend {
+            try {
+                val saved = store.edit { it[key] = value }.toSettings()
+                synchronized(this@Settings) {
+                    if (privacy != null && disabled[privacy] === token) disabled.remove(privacy)
+                    publish(saved)
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                Notices.show(R.string.settings_write_failed)
             }
         }
     }
 
-    fun <T> set(key: Preferences.Key<T>, value: T) {
-        val store = store ?: return
-        scope.launch { store.edit { it[key] = value } }
-    }
-
-    /** Replaces every setting with [settings] at once (a restored backup). */
     suspend fun restore(settings: AppSettings) {
-        checkNotNull(store).edit { it.write(settings) }
+        val store = checkNotNull(store)
+        val done = CompletableDeferred<Unit>()
+        val pending = synchronized(this) { disabled.toMap() }
+        writes.send {
+            try {
+                val saved = store.edit { it.write(settings) }.toSettings()
+                synchronized(this@Settings) {
+                    pending.forEach { (key, token) -> if (disabled[key] === token) disabled.remove(key) }
+                    publish(saved)
+                }
+                done.complete(Unit)
+            } catch (e: Exception) {
+                done.completeExceptionally(e)
+            }
+        }
+        done.await()
     }
 
     internal fun MutablePreferences.write(settings: AppSettings) {

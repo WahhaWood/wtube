@@ -159,7 +159,10 @@ fun MessageState(
 
 /** Footer row of a paged list: a spinner while loading, a retry when the next page failed. */
 @Composable
-fun ListFooter(loading: Boolean, error: Throwable?, onRetry: () -> Unit) {
+fun ListFooter(loading: Boolean, error: Throwable?, onRetry: () -> Unit, needsMore: Boolean = false) {
+    if (needsMore && !loading && error == null) {
+        FilledTonalButton(onClick = onRetry) { Text(stringResource(R.string.load_next)) }
+    }
     Box(Modifier.fillMaxWidth().padding(16.dp), contentAlignment = Alignment.Center) {
         when {
             error != null -> ErrorState(error, onRetry)

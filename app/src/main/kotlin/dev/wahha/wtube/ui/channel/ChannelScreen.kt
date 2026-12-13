@@ -64,6 +64,8 @@ import dev.wahha.wtube.data.MembersOnly
 import dev.wahha.wtube.data.Settings
 import dev.wahha.wtube.data.VideoItem
 import dev.wahha.wtube.data.YouTube
+import dev.wahha.wtube.data.account.Account
+import dev.wahha.wtube.data.account.Session
 import dev.wahha.wtube.data.innertube.Actions
 import dev.wahha.wtube.data.innertube.ChannelAbout
 import dev.wahha.wtube.data.innertube.ChannelExtras
@@ -89,7 +91,7 @@ import dev.wahha.wtube.ui.components.WindowLayout
 import dev.wahha.wtube.ui.components.bleed
 import dev.wahha.wtube.ui.components.fullRow
 import dev.wahha.wtube.ui.components.gridSide
-import dev.wahha.wtube.ui.components.launchAction
+import dev.wahha.wtube.ui.components.launchExclusive
 import dev.wahha.wtube.ui.components.openInYouTube
 import dev.wahha.wtube.ui.components.subscribersText
 import dev.wahha.wtube.ui.components.systemBottom
@@ -141,6 +143,7 @@ class ChannelViewModel(private val url: String) : ViewModel() {
         private set
 
     /** Whether the signed-in account follows the channel; null when signed out or unknown. */
+    private var owner: Session? = null
     var subscribed by mutableStateOf<Boolean?>(null)
         private set
     private val lists = mutableMapOf<String, PagedList<Item>>()
@@ -190,7 +193,8 @@ class ChannelViewModel(private val url: String) : ViewModel() {
                     details = it
                     tab = it.tabs.firstOrNull()
                     launch { extras = runCatching { Channels.extras(it.id) }.getOrNull() }
-                    subscribed = runCatching { Actions.subscribed(it.id) }.getOrNull()
+                    owner = Account.active
+                    subscribed = runCatching { Actions.subscribed(it.id, owner) }.getOrNull()
                 }
                 .onFailure { error = it }
         }
@@ -198,9 +202,12 @@ class ChannelViewModel(private val url: String) : ViewModel() {
 
     fun subscribe(subscribe: Boolean) {
         val channel = details?.id ?: return
+        val account = owner ?: return
         val before = subscribed ?: return
-        subscribed = subscribe
-        launchAction(onFailure = { subscribed = before }) { Actions.subscribe(channel, subscribe) }
+        launchExclusive(account, "channel:$channel", onFailure = { subscribed = before }) {
+            subscribed = subscribe
+            Actions.subscribe(channel, subscribe, account)
+        }
     }
 
     fun select(t: ChannelTab) {
@@ -375,7 +382,7 @@ fun ChannelScreen(url: String) {
                     val shown = if (vm.section == ChannelSection.MEMBERS) list.items else list.items.filter { MembersOnly.inFeeds(it, settings.membersOnly) }
                     // A wide window has room for the cards in a grid, as on the home page.
                     items(shown, key = { it.url }) { ItemView(it, compact = !grid) }
-                    fullRow(key = "footer") { ListFooter(list.loading && !list.initialLoading, list.error, list::retry) }
+                    fullRow(key = "footer") { ListFooter(list.loading && !list.initialLoading, list.error, list::retry, list.needsMore) }
                 }
             }
         }

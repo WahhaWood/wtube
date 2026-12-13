@@ -42,6 +42,9 @@ import androidx.media3.common.util.UnstableApi
 import dev.wahha.wtube.R
 import dev.wahha.wtube.data.AppLocale
 import dev.wahha.wtube.data.Settings
+import dev.wahha.wtube.player.CaptionFeedback
+import dev.wahha.wtube.player.CaptionStatus
+import dev.wahha.wtube.player.LocalPlayerConnection
 import dev.wahha.wtube.player.PlayerState
 import dev.wahha.wtube.player.SUBTITLE_AUTO
 import dev.wahha.wtube.player.SUBTITLE_TRANSLATED
@@ -160,6 +163,20 @@ internal fun PlayerSettingsSheet(player: Player, state: PlayerState, onStats: ()
                 }
                 SettingsPage.Subtitles -> {
                     SheetHeader(stringResource(R.string.player_subtitles)) { page = SettingsPage.Main }
+                    val feedback by CaptionFeedback.status.collectAsStateWithLifecycle()
+                    val connection = LocalPlayerConnection.current
+                    if (subtitles.any { it.getTrackFormat(0).subtitleKind == SUBTITLE_TRANSLATED }) {
+                        Text(stringResource(R.string.caption_data), Modifier.padding(16.dp), style = MaterialTheme.typography.bodySmall)
+                    }
+                    feedback?.takeIf { it.first == player.currentMediaItem?.mediaId && !subtitlesOff }?.second?.let { status ->
+                        Text(stringResource(status.message), Modifier.padding(16.dp))
+                        if (status != CaptionStatus.Translating) {
+                            OptionRow(stringResource(R.string.retry), selected = false) {
+                                connection.retry(player.playWhenReady)
+                                onDismiss()
+                            }
+                        }
+                    }
                     OptionRow(stringResource(R.string.player_off), selected = subtitlesOff) {
                         update { setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true).clearOverridesOfType(C.TRACK_TYPE_TEXT) }
                         Settings.set(Settings.Subtitles, false)

@@ -61,7 +61,6 @@ import dev.wahha.wtube.ui.icon.PlayArrow
 import dev.wahha.wtube.ui.icon.Refresh
 import dev.wahha.wtube.ui.icon.Shuffle
 import dev.wahha.wtube.ui.icon.WIcons
-import java.io.File
 
 /** Everything saved or being saved: tap a finished one to watch it, also offline. What waits can be paused and put in order. */
 @Composable
@@ -69,7 +68,7 @@ fun DownloadsScreen() {
     val nav = LocalNavigator.current
     val downloads by Downloads.entries.collectAsStateWithLifecycle()
     // A queue left over from a process the system killed resumes when this screen opens.
-    LaunchedEffect(Unit) { Downloads.resume() }
+    LaunchedEffect(Unit) { Downloads.reconcile(); Downloads.resume() }
     val listState = rememberLazyListState()
     val reorder = rememberListReorder(listState, remember(downloads) { downloads.waitingInOrder() }, Download::key) { moved, before ->
         Downloads.move(moved.key, before?.key)
@@ -100,7 +99,7 @@ fun DownloadsScreen() {
         }
         if (downloads.isEmpty()) item { MessageState(WIcons.Download, stringResource(R.string.downloads_empty)) }
         // What is saved plays like a playlist, also offline: the first now, the rest through the queue.
-        val saved = downloads.filter { it.state == DownloadState.DONE }.map { it.video }.distinctBy { it.id }
+        val saved = downloads.filter { it.state == DownloadState.DONE && it.error == null }.map { it.video }.distinctBy { it.id }
         if (saved.isNotEmpty()) item(key = "play") {
             fun play(shuffle: Boolean) {
                 val videos = if (shuffle) saved.shuffled() else saved
@@ -141,7 +140,7 @@ private fun DownloadRow(download: Download, onOpen: () -> Unit, modifier: Modifi
     val handle = reorder?.handle(download.key)
     val context = LocalContext.current
     val colors = MaterialTheme.colorScheme
-    val done = download.state == DownloadState.DONE
+    val done = download.state == DownloadState.DONE && download.error == null
     val paused = download.state == DownloadState.PAUSED
     Row(
         modifier.fillMaxWidth()
@@ -159,8 +158,7 @@ private fun DownloadRow(download: Download, onOpen: () -> Unit, modifier: Modifi
             Text(download.video.title, style = MaterialTheme.typography.bodyMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
             val kind = if (download.audioOnly) stringResource(R.string.downloads_audio) else stringResource(R.string.downloads_quality, download.quality)
             val fetched = if (download.total > 0) "${Formatter.formatShortFileSize(context, download.bytes)} / ${Formatter.formatShortFileSize(context, download.total)}" else null
-            // Asked of the disk once per finished file, not on every recomposition of the list.
-            val doneSize = if (download.state == DownloadState.DONE) remember(download.file) { File(download.file).length() } else 0L
+            val doneSize = download.bytes
             val status = when (download.state) {
                 DownloadState.DONE -> Formatter.formatShortFileSize(context, doneSize)
                 DownloadState.QUEUED -> stringResource(R.string.downloads_queued)

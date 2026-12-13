@@ -4,7 +4,6 @@ package dev.wahha.wtube.ui.shorts
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
@@ -32,6 +31,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -48,12 +48,13 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -75,11 +76,9 @@ import dev.wahha.wtube.R
 import dev.wahha.wtube.data.AppLocale
 import dev.wahha.wtube.data.Hidden
 import dev.wahha.wtube.data.Settings
-import dev.wahha.wtube.data.YouTube
 import dev.wahha.wtube.data.account.Account
 import dev.wahha.wtube.data.formatCompact
 import dev.wahha.wtube.data.innertube.LikeStatus
-import dev.wahha.wtube.data.innertube.ShortItem
 import dev.wahha.wtube.player.LocalPlayerState
 import dev.wahha.wtube.ui.components.AppSheet
 import dev.wahha.wtube.ui.components.Avatar
@@ -115,6 +114,7 @@ import dev.wahha.wtube.ui.icon.WIcons
 import dev.wahha.wtube.ui.video.CommentsSheet
 import dev.wahha.wtube.ui.video.HtmlText
 import dev.wahha.wtube.ui.video.rememberLinkHandler
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import java.text.DateFormat
 import java.util.Date
@@ -148,15 +148,16 @@ fun ShortsScreen(vm: ShortsViewModel = viewModel()) {
     }
 
     val scope = rememberCoroutineScope()
-    val players = remember { ShortsPlayers(context, scope) }
+    val players = remember(vm.generation) { ShortsPlayers(context, scope) }
     DisposableEffect(players) { onDispose { players.release() } }
-    LaunchedEffect(vm.muted) { players.setMuted(vm.muted) }
+    DisposableEffect(vm) { onDispose { vm.leave() } }
+    LaunchedEffect(vm.muted, players) { players.setMuted(vm.muted) }
 
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val lifecycleState by lifecycle.currentStateFlow.collectAsStateWithLifecycle(minActiveState = Lifecycle.State.CREATED)
     val covering = LocalVideoCovering.current
     val active = lifecycleState.isAtLeast(Lifecycle.State.RESUMED) && !covering
-    var userPaused by rememberSaveable { mutableStateOf(false) }
+    var userPaused by rememberSaveable(vm.generation) { mutableStateOf(false) }
     // Back from the video sheet with that video still playing in the mini player: the short waits for a tap.
     // Decided while the sheet is still open: deciding on the way back lets the short start for a frame, and
     // its audio focus pauses the video in the mini player.
@@ -166,22 +167,20 @@ fun ShortsScreen(vm: ShortsViewModel = viewModel()) {
         if (covering) heldForVideo = mainPlaying
     }
 
-    val pagerState = rememberPagerState(initialPage = vm.current) { items.size }
-    val currentItems by rememberUpdatedState(items)
-    LaunchedEffect(pagerState) {
-        snapshotFlow { pagerState.settledPage }.collect { page ->
-            userPaused = false
-            heldForVideo = false
-            vm.select(page, currentItems)
+    val pagerState = key(vm.generation) { rememberPagerState(initialPage = vm.current) { items.size } }
+    LaunchedEffect(pagerState, items, active) {
+        if (items.isEmpty() || !active) return@LaunchedEffect
+        snapshotFlow { pagerState.settledPage }.collect { index ->
+            val page = index.coerceAtMost(items.lastIndex)
+            if (page != vm.current) {
+                userPaused = false
+                heldForVideo = false
+            }
+            vm.select(page, items, players.prefetch)
         }
-    }
-    // More of the feed came, or a short went: the neighbours and the next batch follow.
-    LaunchedEffect(items.size) {
-        if (items.isNotEmpty()) vm.select(pagerState.settledPage.coerceAtMost(items.lastIndex), items)
     }
     TabResetEffect {
         vm.reload()
-        pagerState.scrollToPage(0)
     }
 
     val colors = MaterialTheme.colorScheme
@@ -194,6 +193,9 @@ fun ShortsScreen(vm: ShortsViewModel = viewModel()) {
                 Modifier.align(Alignment.Center),
             ) {
                 FilledTonalButton(onClick = vm::reload) { Text(stringResource(R.string.retry)) }
+            }
+            items.isEmpty() && !feed.loading && !feed.endReached -> FilledTonalButton(onClick = feed::loadMore, modifier = Modifier.align(Alignment.Center)) {
+                Text(stringResource(R.string.load_next))
             }
             items.isEmpty() -> CircularProgressIndicator(Modifier.align(Alignment.Center))
             else -> VerticalPager(
@@ -208,13 +210,18 @@ fun ShortsScreen(vm: ShortsViewModel = viewModel()) {
                     page = vm.page(item),
                     index = index,
                     players = players,
-                    near = abs(index - pagerState.settledPage) <= 1,
+                    near = active && (index == pagerState.settledPage || players.prefetch && abs(index - pagerState.settledPage) <= 1),
                     current = index == pagerState.settledPage,
                     playing = active && !userPaused && !heldForVideo,
                     onTogglePause = { if (heldForVideo) heldForVideo = false else userPaused = !userPaused },
                     muted = vm.muted,
                     onToggleMute = { vm.muted = !vm.muted },
                 )
+            }
+        }
+        if (items.isNotEmpty() && pagerState.settledPage == items.lastIndex && !feed.loading && (feed.error != null || feed.needsMore)) {
+            FilledTonalButton(onClick = feed::retry, modifier = Modifier.align(Alignment.TopCenter).padding(top = 64.dp)) {
+                Text(stringResource(if (feed.error != null) R.string.retry else R.string.load_next))
             }
         }
     }
@@ -240,8 +247,16 @@ private fun ShortPageView(
     val leftHanded = Settings.current.collectAsStateWithLifecycle().value.leftHanded
 
     // Into its player once near the screen; the stream info is cached by then, or comes with the page.
-    LaunchedEffect(near, held, item.id) {
-        if (near && !held) runCatching { YouTube.streamInfo(item.id) }.onSuccess { players.bind(index, item.id) }
+    LaunchedEffect(near, held, page, page.details, page.attempt) {
+        if (near && !held && page.details != null) {
+            try {
+                players.bind(index, item.id)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                page.bindFailed(e)
+            }
+        }
     }
     LaunchedEffect(held, current, playing) {
         if (!held) return@LaunchedEffect
@@ -259,6 +274,7 @@ private fun ShortPageView(
         if (playing && playback.pausedBySystem) player.play() else onTogglePause()
     }
 
+    val paused = !playing || playback.pausedBySystem
     val backdrop = rememberBackdrop(colors.scrim)
     var descriptionOpen by rememberSaveable { mutableStateOf(false) }
     var commentsOpen by rememberSaveable { mutableStateOf(false) }
@@ -277,11 +293,7 @@ private fun ShortPageView(
                 ShortVideo(player, playback.size, item.thumbnail)
             }
         }
-        Box(
-            Modifier.fillMaxSize().pointerInput(held) {
-                detectTapGestures(onTap = { if (held) onTap() })
-            },
-        )
+        if (held && current) ShortPlaybackToggle(paused, onTap)
         Box(
             Modifier.align(Alignment.BottomCenter).fillMaxWidth().fillMaxHeight(0.45f)
                 .background(Brush.verticalGradient(listOf(Color.Transparent, colors.scrim.copy(alpha = 0.75f)))),
@@ -349,7 +361,17 @@ private fun ShortPageView(
     }
 }
 
-/** The video, cropped to fill the screen when it is upright like the screen, else whole. */
+@Composable
+internal fun ShortPlaybackToggle(paused: Boolean, onTap: () -> Unit) {
+    val state = stringResource(if (paused) R.string.shorts_paused else R.string.shorts_playing)
+    val action = stringResource(if (paused) R.string.shorts_play else R.string.shorts_pause)
+    Box(
+        Modifier.fillMaxSize().testTag("short_playback")
+            .semantics { stateDescription = state }
+            .clickable(interactionSource = null, indication = null, onClickLabel = action, onClick = onTap),
+    )
+}
+
 @Composable
 private fun ShortVideo(player: ExoPlayer, size: VideoSize, thumbnail: String?) {
     val upright = size.width == 0 || size.height * size.pixelWidthHeightRatio >= size.width

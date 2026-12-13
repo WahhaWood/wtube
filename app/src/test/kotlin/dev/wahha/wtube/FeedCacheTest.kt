@@ -55,6 +55,12 @@ class FeedCacheTest {
         assertEquals(7L, head.count)
     }
 
+    @Test fun playlistDuplicatesKeepTheirKeysOffline() {
+        val rows = listOf(video("a").copy(occurrence = "one"), video("a").copy(occurrence = "two"))
+        files().write("acc", "playlists/test", rows, 0)
+        assertEquals(rows, files().read("acc", "playlists/test")!!.rows())
+    }
+
     @Test fun whatWasNeverSavedIsAMiss() = assertNull(files().read("acc", "home"))
 
     @Test fun aBrokenFileIsAMiss() {
@@ -180,6 +186,15 @@ class FeedCacheAccountTest {
         delay(100)
         assertNull(slot.read())
         assertFalse(File(tmp.root, slot.id.substringBefore('/')).exists())
+    }
+
+    @Test fun delayedAnswerCannotUndoManualClear() = runBlocking {
+        init()
+        signedIn(Session(cookie = "SID=a"))
+        val slot = FeedCache.home()!!
+        FeedCache.clear()
+        slot.write(items)
+        assertNull(FeedCache.home()!!.read())
     }
 
     @Test fun anExpiredSessionHasNoAccountLists() = runBlocking {

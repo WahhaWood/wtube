@@ -2,6 +2,7 @@ package dev.wahha.wtube.data
 
 import android.util.Log
 import dev.wahha.wtube.data.account.Account
+import dev.wahha.wtube.data.account.Session
 import dev.wahha.wtube.data.innertube.ResumeMark
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -16,10 +17,9 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
-import java.util.concurrent.ConcurrentHashMap
 
 /** Where the account stopped in a video on any device, as YouTube's lists said at [seenAt]. */
-data class AccountPosition(val positionMs: Long, val finished: Boolean, val seenAt: Long)
+data class AccountPosition(val positionMs: Long, val finished: Boolean, val seenAt: Long, val durationMs: Long = 0)
 
 /**
  * How far each video was watched, here and on the account's other devices. The phone's own place comes
@@ -29,22 +29,19 @@ data class AccountPosition(val positionMs: Long, val finished: Boolean, val seen
  */
 object WatchProgress {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-    private val accountState = MutableStateFlow<Map<String, AccountPosition>>(emptyMap())
+    private data class Marks(val owner: Session?, val positions: Map<String, AccountPosition> = emptyMap())
+    private val accountState = MutableStateFlow(Marks(null))
 
     init {
-        // The places belong to one account: another account, a re-login or an expired session must not inherit them.
-        Account.session.map { s -> s?.stamp() }
-            .distinctUntilChanged()
-            .onEach { accountState.value = emptyMap() }
-            .launchIn(scope)
+        Account.session.onEach {
+            accountState.update { old -> if (old.owner === Account.active) old else Marks(null) }
+        }.launchIn(scope)
     }
-
-    // Lengths of the videos the account marked, for the fraction of the ones not in the local history.
-    private val durations = ConcurrentHashMap<String, Long>()
 
     /** Watched share 0..1 of each started video, for the bars on thumbnails. */
     val fractions: StateFlow<Map<String, Float>> =
-        combine(History.entries, accountState, Account.session) { entries, account, session ->
+        combine(History.entries, accountState, Account.session) { entries, marks, session ->
+            val account = marks.positions.takeIf { session === marks.owner }.orEmpty()
             val result = HashMap<String, Float>()
             for (entry in entries) {
                 val duration = entry.video.duration * 1000L
@@ -59,7 +56,7 @@ object WatchProgress {
             if (session != null) for ((id, position) in account) {
                 val local = byId[id]
                 if (!accountWins(local, position)) continue
-                val duration = local?.video?.duration?.times(1000L) ?: durations[id] ?: 0
+                val duration = local?.video?.duration?.times(1000L) ?: position.durationMs
                 result[id] = if (position.finished) 1f else if (duration > 0) (position.positionMs.toFloat() / duration).coerceIn(0f, 1f) else continue
             }
             result
@@ -70,8 +67,8 @@ object WatchProgress {
         fractions.map(Recommendations::watchedIds).distinctUntilChanged().stateIn(scope, SharingStarted.Eagerly, emptySet())
 
     /** Takes in the marks of a list the account loaded; [items] give the videos' lengths. */
-    fun record(marks: Map<String, ResumeMark>, items: List<Item>) {
-        if (marks.isEmpty()) return
+    fun record(owner: Session?, marks: Map<String, ResumeMark>, items: List<Item>) {
+        if (owner == null || owner !== Account.active || marks.isEmpty()) return
         val now = System.currentTimeMillis()
         val lengths = items.filterIsInstance<VideoItem>().associate { it.id to it.duration * 1000L }
         val found = marks.mapNotNull { (id, mark) ->
@@ -81,13 +78,16 @@ object WatchProgress {
                 duration > 0 -> duration * mark.percent / 100
                 else -> return@mapNotNull null
             }
-            if (duration > 0) durations[id] = duration
             // YouTube starts a video it counts as watched over, and its bar is then full.
             val finished = mark.percent >= FINISHED_PERCENT || duration > 0 && positionMs > duration - FINISHED_TAIL_MS
-            id to AccountPosition(if (finished) 0 else positionMs, finished, now)
+            id to AccountPosition(if (finished) 0 else positionMs, finished, now, duration)
         }.toMap()
         Log.i("WatchProgress", "Account marks: ${found.size} of ${items.size} items")
-        accountState.update { it + found }
+        accountState.update { old ->
+            if (owner !== Account.active) return@update old
+            val previous = old.positions.takeIf { owner === old.owner }.orEmpty()
+            Marks(owner, ((previous - found.keys) + found).entries.toList().takeLast(3000).associate { it.toPair() })
+        }
     }
 
     /**
@@ -96,7 +96,7 @@ object WatchProgress {
      */
     fun resumeMs(id: String): Long {
         val local = History.entryOf(id)
-        val account = accountState.value[id]?.takeIf { Account.session.value != null }
+        val account = accountState.value.takeIf { it.owner === Account.active }?.positions?.get(id)
         if (account != null && accountWins(local, account)) return account.positionMs
         return local?.positionMs ?: 0
     }

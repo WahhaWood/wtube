@@ -60,14 +60,14 @@ object Channels {
         extras(InnerTube.browse(Account.active, browseId = channelId, params = VIDEOS_PARAMS))
 
     /** The Videos tab reloaded with a token of [ChannelExtras.videoSorts]. */
-    suspend fun sortedVideos(token: String): ItemsPage = Feeds.itemsPage(InnerTube.browse(Account.active, continuation = token))
+    suspend fun sortedVideos(token: String): ItemsPage = Account.active.let { owner -> Feeds.itemsPage(InnerTube.browse(owner, continuation = token), owner) }
 
     suspend fun search(channelId: String, query: String): ItemsPage =
-        Feeds.itemsPage(InnerTube.browse(Account.active, browseId = channelId, params = SEARCH_PARAMS, query = query))
+        Account.active.let { owner -> Feeds.itemsPage(InnerTube.browse(owner, browseId = channelId, params = SEARCH_PARAMS, query = query), owner) }
 
     /** The channel's members-only videos. A channel without any answers with an empty page, not an error. */
     suspend fun membersVideos(channelId: String): ItemsPage =
-        Feeds.itemsPage(InnerTube.browse(Account.active, browseId = "VL" + MembersOnly.playlistId(channelId)))
+        Account.active.let { owner -> Feeds.itemsPage(InnerTube.browse(owner, browseId = "VL" + MembersOnly.playlistId(channelId)), owner) }
 
     suspend fun about(token: String): ChannelAbout? = about(InnerTube.browse(Account.active, continuation = token))
 

@@ -240,7 +240,7 @@ fun ColumnScope.CommentsContent(
                 }
                 item(key = "replies_footer_${comment.id}") {
                     if (replies.loading || replies.error != null) {
-                        ListFooter(replies.loading, replies.error, replies::retry)
+                        ListFooter(replies.loading, replies.error, replies::retry, replies.needsMore)
                     } else if (!replies.endReached) {
                         TextButton(onClick = replies::loadMore, modifier = Modifier.padding(start = 92.dp)) {
                             Text(stringResource(R.string.comments_more_replies))
@@ -249,7 +249,7 @@ fun ColumnScope.CommentsContent(
                 }
             }
         }
-        item(key = "footer") { ListFooter(comments.list.loading, comments.list.error, comments.list::retry) }
+        item(key = "footer") { ListFooter(comments.list.loading, comments.list.error, comments.list::retry, comments.list.needsMore) }
     }
     replyTo?.let { comment ->
         TextEntryDialog(

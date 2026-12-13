@@ -14,6 +14,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import dev.wahha.wtube.data.AppLanguage
 import dev.wahha.wtube.data.AppLocale
@@ -27,7 +28,7 @@ import dev.wahha.wtube.player.PlayerConnection
 import dev.wahha.wtube.ui.WTubeApp
 import dev.wahha.wtube.ui.theme.WTubeTheme
 import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import java.util.Locale
@@ -59,6 +60,7 @@ class MainActivity : ComponentActivity() {
         if (savedInstanceState == null) deepLink = linkOf(intent)
         followLanguage()
         setContent {
+            if (!Settings.loaded.collectAsStateWithLifecycle().value) return@setContent
             WTubeTheme {
                 CompositionLocalProvider(
                     LocalPlayerConnection provides connection,
@@ -84,10 +86,15 @@ class MainActivity : ComponentActivity() {
      * (the player lives in its service and goes on).
      */
     private fun followLanguage() {
-        val stored = Settings.current.value.appLanguage
-        AppLanguage.fromSystemSettings(this)?.takeIf { it != stored }?.let { Settings.set(Settings.AppLanguageChoice, it) }
         lifecycleScope.launch {
-            Settings.current.map { it.appLanguage }.distinctUntilChanged().drop(1).collect { choice ->
+            Settings.loaded.first { it }
+            val stored = Settings.current.value.appLanguage
+            val system = AppLanguage.fromSystemSettings(this@MainActivity)
+            var takingSystemChoice = system != null && system != stored
+            if (takingSystemChoice) Settings.set(Settings.AppLanguageChoice, checkNotNull(system))
+            Settings.current.map { it.appLanguage }.distinctUntilChanged().collect { choice ->
+                if (takingSystemChoice && choice == stored) return@collect
+                takingSystemChoice = false
                 AppLanguage.toSystemSettings(this@MainActivity, choice)
                 if (AppLocale != builtIn) recreate()
             }

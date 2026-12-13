@@ -7,8 +7,9 @@ import dev.wahha.wtube.data.PlaylistItem
 import dev.wahha.wtube.data.VideoItem
 import dev.wahha.wtube.data.WatchProgress
 import dev.wahha.wtube.data.YouTube
-import dev.wahha.wtube.data.YouTube.toItems
+import dev.wahha.wtube.data.YouTube.toItem
 import dev.wahha.wtube.data.account.Account
+import dev.wahha.wtube.data.account.Session
 import dev.wahha.wtube.data.account.SessionExpiredException
 import org.schabi.newpipe.extractor.NewPipe
 import org.schabi.newpipe.extractor.Page
@@ -36,28 +37,29 @@ object Feeds {
 
     fun isCursor(page: Page) = page.url == CURSOR
 
+    private fun FeedPage.rows() = items.mapIndexedNotNull { index, item ->
+        val row = item.toItem()
+        if (row is VideoItem && index in occurrences) row.copy(occurrence = occurrences[index]) else row
+    }
+
     fun cursor(token: String) = Page(CURSOR, token)
 
     /** The first page of [browseId], or the page [page] points to. */
     suspend fun feed(browseId: String, page: Page? = null): ItemsPage {
         val session = Account.active ?: throw SessionExpiredException()
         val response = if (page == null) InnerTube.browse(session, browseId = browseId) else InnerTube.browse(session, continuation = page.id)
-        return itemsPage(response)
+        return itemsPage(response, session = session)
     }
 
-    /**
-     * The page a cursor of any of these lists points to; the channel lists of [Channels] need no account.
-     * In a playlist the account may change, the places of its videos go to [setVideoIds].
-     */
-    suspend fun more(page: Page, setVideoIds: MutableMap<String, String>? = null): ItemsPage =
-        itemsPage(InnerTube.browse(Account.active, continuation = page.id), setVideoIds)
+    /** The page a cursor of any of these lists points to. */
+    suspend fun more(page: Page): ItemsPage =
+        Account.active.let { owner -> itemsPage(InnerTube.browse(owner, continuation = page.id), owner) }
 
     /** The items of a browse response and the cursor of its next page. */
-    internal fun itemsPage(response: JsonObject, setVideoIds: MutableMap<String, String>? = null): ItemsPage {
+    internal fun itemsPage(response: JsonObject, session: Session? = null): ItemsPage {
         val parsed = FeedParser.page(response, timeAgoParser())
-        val items = parsed.items.toItems()
-        WatchProgress.record(parsed.resume, items)
-        setVideoIds?.let { known -> parsed.setVideoIds.forEach { (id, place) -> known.putIfAbsent(id, place) } }
+        val items = parsed.rows()
+        WatchProgress.record(session, parsed.resume, items)
         return ItemsPage(items, parsed.continuation?.let { Page(CURSOR, it) })
     }
 
@@ -72,8 +74,8 @@ object Feeds {
         val session = Account.active ?: throw SessionExpiredException()
         val response = InnerTube.browse(session, browseId = "VL$id")
         val parsed = FeedParser.page(response, timeAgoParser())
-        val items = parsed.items.toItems()
-        WatchProgress.record(parsed.resume, items)
+        val items = parsed.rows()
+        WatchProgress.record(session, parsed.resume, items)
         // Below a short playlist of its own the account gets a section of suggested videos with a cursor of its
         // own: that is not the next page. The list's cursor, if it has more, is inside the list.
         val list = FeedParser.findFirst(response["contents"], "playlistVideoListRenderer")
@@ -86,7 +88,6 @@ object Feeds {
             count = -1,
             firstPage = ItemsPage(items, next?.let { Page(CURSOR, it) }),
             editing = FeedParser.playlistEditing(response),
-            setVideoIds = parsed.setVideoIds,
         )
     }
 

@@ -59,6 +59,7 @@ import dev.wahha.wtube.data.FeedCache
 import dev.wahha.wtube.data.Hidden
 import dev.wahha.wtube.data.HiddenItems
 import dev.wahha.wtube.data.History
+import dev.wahha.wtube.data.InputTooLarge
 import dev.wahha.wtube.data.MembersOnly
 import dev.wahha.wtube.data.Recommendations
 import dev.wahha.wtube.data.SearchHistory
@@ -67,6 +68,7 @@ import dev.wahha.wtube.data.Settings
 import dev.wahha.wtube.data.SponsorBlock
 import dev.wahha.wtube.data.Updates
 import dev.wahha.wtube.data.WatchStats
+import dev.wahha.wtube.data.readLimited
 import dev.wahha.wtube.player.sponsorCategoryLabel
 import dev.wahha.wtube.ui.components.AppSheet
 import dev.wahha.wtube.ui.components.Avatar
@@ -88,6 +90,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.File
 
 @Composable
 private fun RestoreDialog(backup: Backup, onDismiss: () -> Unit, restore: () -> Unit) {
@@ -133,6 +136,7 @@ fun SettingsScreen() {
     var sheet by rememberSaveable { mutableStateOf<SettingsSheet?>(null) }
     var clearOpen by rememberSaveable { mutableStateOf(false) }
     var pendingImport by remember { mutableStateOf<Backup?>(null) }
+    var preview by remember { mutableStateOf<Pair<File, String>?>(null) }
     var exportOpen by rememberSaveable { mutableStateOf(false) }
     var licensesOpen by rememberSaveable { mutableStateOf(false) }
     val context = LocalContext.current
@@ -141,26 +145,43 @@ fun SettingsScreen() {
     val exportFile = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
         uri ?: return@rememberLauncherForActivityResult
         scope.launch {
-            val ok = runCatching {
+            val result = runCatching {
                 withContext(Dispatchers.IO) {
-                    val text = Backup.current()
+                    val text = Backup.export()
                     context.contentResolver.openOutputStream(uri)?.bufferedWriter()?.use { it.write(text) } ?: error("No output")
                 }
-            }.isSuccess
-            Notices.show(if (ok) R.string.settings_backup_saved else R.string.settings_backup_failed)
+            }
+            Notices.show(if (result.isSuccess) R.string.settings_backup_saved else if (result.exceptionOrNull() is InputTooLarge) R.string.input_too_large else R.string.settings_backup_failed)
         }
     }
     val importFile = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         uri ?: return@rememberLauncherForActivityResult
         scope.launch {
-            pendingImport = withContext(Dispatchers.IO) {
+            val result = withContext(Dispatchers.IO) {
                 runCatching {
-                    val text = context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() } ?: error("No input")
+                    val text = context.contentResolver.openInputStream(uri)?.use { it.readLimited(Backup.MAX_BYTES) } ?: error("No input")
                     Backup.parse(text)
-                }.getOrNull()
+                }
             }
-            if (pendingImport == null) Notices.show(R.string.settings_backup_failed)
+            pendingImport = result.getOrNull()
+            if (pendingImport == null) Notices.show(if (result.exceptionOrNull() is InputTooLarge) R.string.input_too_large else R.string.backup_invalid)
         }
+    }
+    preview?.let { (file, report) ->
+        AlertDialog(
+            onDismissRequest = { preview = null },
+            title = { Text(stringResource(R.string.log_review)) },
+            text = { Text(report, Modifier.verticalScroll(rememberScrollState()), style = MaterialTheme.typography.bodySmall) },
+            confirmButton = {
+                TextButton(onClick = { preview = null; shareLog(context, file) }) { Text(stringResource(R.string.settings_share_log)) }
+            },
+            dismissButton = {
+                TextButton(onClick = {
+                    preview = null
+                    scope.launch { runCatching { ErrorLog.clear(context) }.onFailure { Notices.show(R.string.settings_share_log_failed) } }
+                }) { Text(stringResource(R.string.log_clear)) }
+            },
+        )
     }
     pendingImport?.let { backup ->
         RestoreDialog(backup, onDismiss = { pendingImport = null }) {
@@ -422,7 +443,11 @@ fun SettingsScreen() {
         item { ValueRow(stringResource(R.string.settings_extractor), BuildConfig.EXTRACTOR_VERSION, onClick = null) }
         item {
             ValueRow(stringResource(R.string.settings_share_log), stringResource(R.string.settings_share_log_summary)) {
-                scope.launch { shareLog(context) }
+                scope.launch {
+                    runCatching {
+                        withContext(Dispatchers.IO) { ErrorLog.report(context).let { it to it.readText() } }
+                    }.onSuccess { preview = it }.onFailure { Notices.show(R.string.settings_share_log_failed) }
+                }
             }
         }
     }
@@ -540,11 +565,7 @@ fun SettingsScreen() {
     }
 }
 
-private suspend fun shareLog(context: Context) {
-    val file = runCatching { ErrorLog.report(context) }.getOrElse {
-        Notices.show(R.string.settings_share_log_failed)
-        return
-    }
+private fun shareLog(context: Context, file: File) {
     val uri = FileProvider.getUriForFile(context, "${context.packageName}.files", file)
     val send = Intent(Intent.ACTION_SEND)
         .setType("text/plain")

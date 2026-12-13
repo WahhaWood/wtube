@@ -13,12 +13,28 @@ import org.schabi.newpipe.extractor.NewPipe
 import org.schabi.newpipe.extractor.Page
 import org.schabi.newpipe.extractor.ServiceList
 
+internal fun checkActionResponse(response: JsonObject): JsonObject {
+    val status = response.getString("status")
+    if (response["error"] != null || !response.getBoolean("success", true) ||
+        status in setOf("STATUS_FAILED", "STATUS_ERROR", "ERROR", "PERMISSION_DENIED", "FAILED_PRECONDITION") ||
+        response.getArray("alerts").filterIsInstance<JsonObject>().any { it.getObject("alertRenderer").getString("type") == "ERROR" }
+    ) throw ActionRejectedException("YouTube rejected the action")
+    return response
+}
+
 /**
  * What the signed-in account does on YouTube: rate, subscribe, save to playlists, comment, and report
  * what it watched. The writes go out the way the web client sends them; each throws
  * [SessionExpiredException] when there is no session or YouTube stopped accepting it.
  */
 object Actions {
+    private suspend fun write(owner: Session, endpoint: String, fill: JsonBuilder<JsonObject>.() -> Unit): JsonObject {
+        if (owner !== Account.active) throw SessionExpiredException()
+        val result = checkActionResponse(InnerTube.post(owner, endpoint, fill))
+        if (owner !== Account.active) throw SessionExpiredException()
+        return result
+    }
+
     const val WATCH_LATER = Feeds.WATCH_LATER
 
     private fun session() = Account.active ?: throw SessionExpiredException()
@@ -44,7 +60,10 @@ object Actions {
             LikeStatus.DISLIKE -> "like/dislike"
             LikeStatus.INDIFFERENT -> "like/removelike"
         }
-        InnerTube.post(owner, endpoint) { `object`("target").value("videoId", videoId).end() }
+        val result = write(owner, endpoint) { `object`("target").value("videoId", videoId).end() }
+        if (result.keys.all { it == "responseContext" } && watch(videoId, owner).state?.like != status) {
+            throw ActionRejectedException("Rating not confirmed")
+        }
     }
 
     /** Whether the account follows channel [channelId] (`UC…`); null when signed out or YouTube did not say. */
@@ -52,8 +71,11 @@ object Actions {
         session?.let { WatchParser.subscribed(InnerTube.browse(it, browseId = channelId)) }
 
     suspend fun subscribe(channelId: String, subscribe: Boolean, owner: Session = session()) {
-        InnerTube.post(owner, if (subscribe) "subscription/subscribe" else "subscription/unsubscribe") {
+        val result = write(owner, if (subscribe) "subscription/subscribe" else "subscription/unsubscribe") {
             array("channelIds").value(channelId).end()
+        }
+        if (result.keys.all { it == "responseContext" } && subscribed(channelId, owner) != subscribe) {
+            throw ActionRejectedException("Subscription not confirmed")
         }
     }
 
@@ -94,13 +116,13 @@ object Actions {
     }
 
     suspend fun deletePlaylist(owner: Session, playlistId: String) {
-        InnerTube.post(owner, "playlist/delete") { value("playlistId", playlistId) }
+        write(owner, "playlist/delete") { value("playlistId", playlistId) }
         playlistsChanged.update { it + 1 }
     }
 
     // One action of the web app's playlist editor; YouTube answers a refused one with a status, not an HTTP error.
     private suspend fun editPlaylist(playlistId: String, params: String? = null, owner: Session = session(), action: JsonBuilder<JsonObject>.() -> Unit) {
-        val response = InnerTube.post(owner, "browse/edit_playlist") {
+        val response = write(owner, "browse/edit_playlist") {
             value("playlistId", playlistId)
             params?.let { value("params", it) }
             array("actions").`object`()
@@ -113,7 +135,7 @@ object Actions {
 
     /** A new playlist with [videoId] in it; [privacy] is PRIVATE, UNLISTED or PUBLIC. */
     suspend fun createPlaylist(title: String, privacy: String, videoId: String) {
-        val response = InnerTube.post(session(), "playlist/create") {
+        val response = write(session(), "playlist/create") {
             value("title", title)
             value("privacyStatus", privacy)
             array("videoIds").value(videoId).end()
@@ -132,14 +154,14 @@ object Actions {
     }
 
     suspend fun comment(createParams: String, text: String) {
-        InnerTube.post(session(), "comment/create_comment") {
+        write(session(), "comment/create_comment") {
             value("createCommentParams", createParams)
             value("commentText", text)
         }
     }
 
     suspend fun reply(replyParams: String, text: String) {
-        InnerTube.post(session(), "comment/create_comment_reply") {
+        write(session(), "comment/create_comment_reply") {
             value("createReplyParams", replyParams)
             value("commentText", text)
         }
@@ -147,7 +169,7 @@ object Actions {
 
     /** Likes or unlikes a comment with the token [CommentActions][dev.wahha.wtube.data.CommentActions] holds. */
     suspend fun commentAction(action: String) {
-        InnerTube.post(session(), "comment/perform_comment_action") { array("actions").value(action).end() }
+        write(session(), "comment/perform_comment_action") { array("actions").value(action).end() }
     }
 
     /** The stats URLs to report watching [videoId] with; null when signed out or the page had none. */

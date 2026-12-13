@@ -182,7 +182,7 @@ fun SubscriptionsScreen(vm: SubscriptionsViewModel = viewModel()) {
                         else -> {
                             staleStrip(videos)
                             items(videos.items.filter { (it !is VideoItem || it.id !in finished) && MembersOnly.inFeeds(it, settings.membersOnly) }, key = { it.url }) { ItemView(it) }
-                            fullRow(key = "footer") { ListFooter(videos.loading, videos.pageError, videos::retry) }
+                            fullRow(key = "footer") { ListFooter(videos.loading, videos.pageError, videos::retry, videos.needsMore) }
                         }
                     }
                 }

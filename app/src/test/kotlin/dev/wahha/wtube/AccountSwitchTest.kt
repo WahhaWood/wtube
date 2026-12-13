@@ -39,18 +39,20 @@ class AccountSwitchTest {
     @Test fun anotherAccountDoesNotInheritPlaces() = runBlocking {
         Account.save(Session(cookie = "SID=a"))
         settle()
-        WatchProgress.record(mapOf("vid" to ResumeMark(startSeconds = 90, percent = 10)), emptyList())
+        WatchProgress.record(Account.active, mapOf("vid" to ResumeMark(startSeconds = 90, percent = 10)), emptyList())
         assertEquals(90_000L, WatchProgress.resumeMs("vid"))
 
+        val old = Account.active
         Account.save(Session(cookie = "SID=a", authUser = 1))
         settle()
+        WatchProgress.record(old, mapOf("vid" to ResumeMark(120, 10)), emptyList())
         assertEquals(0L, WatchProgress.resumeMs("vid"))
     }
 
     @Test fun signingOutAndInAgainStartsClean() = runBlocking {
         Account.save(Session(cookie = "SID=a"))
         settle()
-        WatchProgress.record(mapOf("vid" to ResumeMark(startSeconds = 90, percent = 10)), emptyList())
+        WatchProgress.record(Account.active, mapOf("vid" to ResumeMark(startSeconds = 90, percent = 10)), emptyList())
         Account.save(null)
         settle()
         Account.save(Session(cookie = "SID=b"))

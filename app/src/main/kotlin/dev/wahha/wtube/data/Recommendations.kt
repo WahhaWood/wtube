@@ -34,14 +34,17 @@ data class SeenVideo(val times: Int, val lastAt: Long)
 data class SeenLog(val videos: Map<String, SeenVideo> = emptyMap()) {
     /** Counts [ids] as shown at [now]; showings closer together than [COUNT_EVERY_MS] are one. */
     fun record(ids: Collection<String>, now: Long): SeenLog {
-        val changed = ids.filter { id -> videos[id]?.let { now - it.lastAt >= COUNT_EVERY_MS } != false }
+        val recent = recent(now)
+        val changed = ids.filter { id -> recent.videos[id]?.let { now - it.lastAt >= COUNT_EVERY_MS } != false }
         if (changed.isEmpty()) return this
-        val updated = videos + changed.associateWith { id -> SeenVideo((videos[id]?.times ?: 0) + 1, now) }
+        val updated = recent.videos + changed.associateWith { id -> SeenVideo((recent.videos[id]?.times ?: 0) + 1, now) }
         return SeenLog(
             updated.filterValues { now - it.lastAt < KEEP_MS }.entries
                 .sortedByDescending { it.value.lastAt }.take(MAX_VIDEOS).associate { it.toPair() },
         )
     }
+
+    fun recent(now: Long) = SeenLog(videos.filterValues { now - it.lastAt in 0 until KEEP_MS })
 
     /** Moves the videos shown [TIRED_AFTER] times to the end of [items], one loaded page: what is on screen never jumps. */
     fun demote(items: List<Item>): List<Item> {
@@ -62,7 +65,7 @@ object SeenVideos {
     private val state = MutableStateFlow(SeenLog())
     private val disk = JsonFile("SeenVideos", SeenLog.serializer()) { state.value }
 
-    val log: SeenLog get() = state.value
+    val log: SeenLog get() = state.value.recent(System.currentTimeMillis())
 
     fun init(context: Context) {
         disk.load(File(context.filesDir, "seen.json")) { fromFile ->
@@ -75,7 +78,7 @@ object SeenVideos {
     /** An opened video starts over: it was not ignored. */
     fun forget(id: String) = change { if (id in it.videos) SeenLog(it.videos - id) else it }
 
-    fun clear() = change { SeenLog() }
+    fun clear() = disk.overwrite { state.value = SeenLog() }
 
     private fun change(transform: (SeenLog) -> SeenLog) {
         val before = state.value

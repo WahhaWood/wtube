@@ -14,6 +14,7 @@ import dev.wahha.wtube.data.PageOf
 import dev.wahha.wtube.data.Settings
 import dev.wahha.wtube.data.VideoDetails
 import dev.wahha.wtube.data.YouTube
+import dev.wahha.wtube.data.account.Account
 import dev.wahha.wtube.data.account.Session
 import dev.wahha.wtube.data.innertube.Actions
 import dev.wahha.wtube.data.innertube.LikeStatus
@@ -22,7 +23,7 @@ import dev.wahha.wtube.data.innertube.Shorts
 import dev.wahha.wtube.data.innertube.VideoState
 import dev.wahha.wtube.data.innertube.Watch
 import dev.wahha.wtube.ui.components.PagedList
-import dev.wahha.wtube.ui.components.launchAction
+import dev.wahha.wtube.ui.components.launchExclusive
 import dev.wahha.wtube.ui.video.VideoComments
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
@@ -61,19 +62,31 @@ class ShortsViewModel : ViewModel() {
     }
 
     /** A fresh feed from the start. */
-    fun reload() {
+    var generation by mutableIntStateOf(0)
+        private set
+
+    fun leave() {
+        pages.values.forEach { it.cancel() }
         pages.clear()
+    }
+
+    fun reload() {
+        generation++
+        leave()
+        feed.clear()
         current = 0
         feed.refresh()
     }
 
     /** The short at [index] of [items] (the feed as shown) is on screen: its neighbours load, far pages go, the feed grows near its end. */
-    fun select(index: Int, items: List<ShortItem>) {
+    fun select(index: Int, items: List<ShortItem>, prefetch: Boolean) {
         current = index
-        val near = (index - 1..index + 1).mapNotNull(items::getOrNull)
-        near.forEach { page(it).load() }
+        items.getOrNull(index)?.let { page(it).show() }
+        if (prefetch) listOfNotNull(items.getOrNull(index + 1), items.getOrNull(index - 1)).forEach { page(it).load() }
         val keep = (index - KEEP..index + KEEP).mapNotNullTo(HashSet()) { items.getOrNull(it)?.id }
-        pages.keys.retainAll(keep)
+        pages.keys.toList().forEach { id ->
+            if (id !in keep) pages.remove(id)?.cancel()
+        }
         if (index >= items.size - LOAD_AHEAD) feed.loadMore()
     }
 
@@ -85,7 +98,7 @@ class ShortsViewModel : ViewModel() {
     private object Unloaded
 
     private companion object {
-        const val KEEP = 4
+        const val KEEP = 1
         const val LOAD_AHEAD = 3
     }
 }
@@ -93,6 +106,7 @@ class ShortsViewModel : ViewModel() {
 /** One short's page: what [YouTube.video] and the watch page say of it, and the account's rating and subscription. */
 @Stable
 class ShortPage(val item: ShortItem, private val scope: CoroutineScope) {
+    private val owner = Account.active
     var details by mutableStateOf<VideoDetails?>(null)
         private set
     var error by mutableStateOf<Throwable?>(null)
@@ -113,14 +127,42 @@ class ShortPage(val item: ShortItem, private val scope: CoroutineScope) {
     /** Loaded only when the sheet opens: most shorts are swiped past. */
     val comments = VideoComments(scope, firstToken = { watch?.await()?.commentsToken }, extractor = { YouTube.comments(item.id, it) })
 
+    private var ratingJob: Job? = null
+
+    fun show() {
+        load()
+        if (Settings.current.value.showDislikes && ratingJob == null) {
+            ratingJob = scope.launch { runCatching { Dislikes.of(item.id) }.onSuccess { dislikes = it } }
+        }
+    }
+
+    fun cancel() {
+        job?.cancel()
+        ratingJob?.cancel()
+    }
+
+    var attempt by mutableIntStateOf(0)
+        private set
+
+    fun bindFailed(failure: Exception) {
+        error = failure
+    }
+
     fun load() {
-        if (details != null || job?.isActive == true) return
+        if (details != null) {
+            if (error != null) {
+                error = null
+                attempt++
+            }
+            return
+        }
+        if (job?.isActive == true && error == null) return
+        job?.cancel()
         error = null
         job = scope.launch {
             try {
-                val watch = async { runCatching { Actions.watch(item.id) }.getOrNull() }
+                val watch = async { runCatching { Actions.watch(item.id, owner) }.getOrNull() }
                 this@ShortPage.watch = watch
-                if (Settings.current.value.showDislikes) launch { runCatching { Dislikes.of(item.id) }.onSuccess { dislikes = it } }
                 val details = YouTube.video(item.id)
                 this@ShortPage.details = details
                 watch.await()?.state?.let { s ->
@@ -130,6 +172,7 @@ class ShortPage(val item: ShortItem, private val scope: CoroutineScope) {
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
+                this@ShortPage.watch?.cancel()
                 error = e
             }
         }
@@ -154,16 +197,22 @@ class ShortPage(val item: ShortItem, private val scope: CoroutineScope) {
 
     /** Likes or dislikes; the same again takes the rating back. */
     fun rate(status: LikeStatus) {
+        val account = owner ?: return
         val before = state ?: return
         val rating = if (before.like == status) LikeStatus.INDIFFERENT else status
-        state = before.copy(like = rating)
-        launchAction(onFailure = { state = state?.copy(like = before.like) }) { Actions.rate(item.id, rating) }
+        launchExclusive(account, "video:${item.id}", onFailure = { state = state?.copy(like = before.like) }) {
+            state = before.copy(like = rating)
+            Actions.rate(item.id, rating, account)
+        }
     }
 
     fun subscribe(subscribe: Boolean) {
+        val account = owner ?: return
         val before = state ?: return
         val channel = before.channelId ?: return
-        state = before.copy(subscribed = subscribe)
-        launchAction(onFailure = { state = state?.copy(subscribed = before.subscribed) }) { Actions.subscribe(channel, subscribe) }
+        launchExclusive(account, "channel:$channel", onFailure = { state = state?.copy(subscribed = before.subscribed) }) {
+            state = before.copy(subscribed = subscribe)
+            Actions.subscribe(channel, subscribe, account)
+        }
     }
 }

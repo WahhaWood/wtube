@@ -46,10 +46,24 @@ internal class JsonFile<T>(private val tag: String, private val serializer: KSer
                     Notices.show(R.string.data_file_damaged, file.name)
                 }
                 .getOrNull()
-            onLoaded(fromFile)
+            synchronized(this@JsonFile) { onLoaded(if (superseded) null else fromFile) }
             ready.complete(file)
             dirty.consumeEach { write(file) }
         }
+    }
+
+    private var superseded = false
+
+    suspend fun awaitLoaded() {
+        ready.await()
+    }
+
+    /** Clearing a store must also discard a read still in flight, even when memory is empty. */
+    @Synchronized
+    fun overwrite(persist: Boolean = true, change: () -> Unit) {
+        superseded = true
+        change()
+        if (persist) save()
     }
 
     fun save() {

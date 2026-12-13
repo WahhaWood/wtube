@@ -48,6 +48,7 @@ import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
@@ -173,7 +174,7 @@ fun VideoCard(video: VideoItem, recommended: Boolean = false, onClick: (VideoOri
     val inGrid = LocalInGrid.current
     val corner = if (inGrid) ThumbnailCorner else 0.dp
     val anchor = remember(corner) { ThumbnailAnchor(corner) }
-    Column(Modifier.fillMaxWidth().clickable { onClick(anchor.origin(video.thumbnail)) }.padding(bottom = if (inGrid) 20.dp else 12.dp)) {
+    Column(Modifier.fillMaxWidth().testTag("video_card").clickable { onClick(anchor.origin(video.thumbnail)) }.padding(bottom = if (inGrid) 20.dp else 12.dp)) {
         val watched = watchedFraction(video.id)
         Thumbnail(video.thumbnail, Modifier.fillMaxWidth().then(anchor.modifier).clip(RoundedCornerShape(corner))) {
             VideoBadge(video)

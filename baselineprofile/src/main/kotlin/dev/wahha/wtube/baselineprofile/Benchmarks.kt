@@ -42,7 +42,7 @@ class Benchmarks {
         setupBlock = { pressHome() },
     ) {
         startActivityAndWait()
-        device.wait(Until.hasObject(By.desc("Поиск")), TIMEOUT_MS)
+        check(device.wait(Until.hasObject(By.res("tab_search")), TIMEOUT_MS))
     }
 
     /** Frame times while flinging through search results: the busiest list in the app. */
@@ -56,12 +56,12 @@ class Benchmarks {
         setupBlock = {
             pressHome()
             startActivityAndWait()
-            device.wait(Until.hasObject(By.desc("Поиск")), TIMEOUT_MS)
-            device.findObject(By.desc("Поиск")).click()
-            val field = device.wait(Until.findObject(By.clazz("android.widget.EditText")), TIMEOUT_MS)
+            check(device.wait(Until.hasObject(By.res("tab_search")), TIMEOUT_MS))
+            device.findObject(By.res("tab_search")).click()
+            val field = checkNotNull(device.wait(Until.findObject(By.clazz("android.widget.EditText")), TIMEOUT_MS))
             field.text = "lofi girl"
             device.pressEnter()
-            device.wait(Until.hasObject(By.textContains("просмотров")), TIMEOUT_MS)
+            check(device.wait(Until.hasObject(By.res("video_card")), TIMEOUT_MS))
             device.pressBack() // the keyboard
         },
     ) {

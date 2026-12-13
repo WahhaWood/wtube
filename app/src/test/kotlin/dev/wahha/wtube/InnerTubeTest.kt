@@ -120,8 +120,8 @@ class InnerTubeTest {
         val page = FeedParser.page(response, timeAgo)
         val videos = page.items.toItems().filterIsInstance<VideoItem>()
         assertEquals(listOf("aqz-KE-bpKQ", "jNQXAC9IVRw", "9bZkp7q19f0", "kJQP7kiw5Fk", "dQw4w9WgXcQ"), videos.map { it.id })
-        assertEquals(videos.map { it.id }.toSet(), page.setVideoIds.keys)
-        assertEquals("56B44F6D10557CC6", page.setVideoIds["aqz-KE-bpKQ"])
+        assertEquals(videos.indices.toSet(), page.occurrences.keys)
+        assertEquals("56B44F6D10557CC6", page.occurrences[0])
         val editing = FeedParser.playlistEditing(response)!!
         assertEquals("PLK_TmugJLamM", editing.playlistId)
         assertEquals("CAFAAQ%3D%3D", editing.params)
@@ -136,7 +136,7 @@ class InnerTubeTest {
     fun someoneElsesPlaylistIsNotEditable() {
         val response = fixture("playlist.json")
         assertEquals(null, FeedParser.playlistEditing(response))
-        assertTrue(FeedParser.page(response, timeAgo).setVideoIds.isEmpty())
+        assertTrue(FeedParser.page(response, timeAgo).occurrences.isEmpty())
     }
 
     @Test

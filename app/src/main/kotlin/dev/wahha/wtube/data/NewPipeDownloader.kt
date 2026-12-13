@@ -1,5 +1,6 @@
 package dev.wahha.wtube.data
 
+import okhttp3.Call
 import okhttp3.OkHttpClient
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.schabi.newpipe.extractor.downloader.Downloader
@@ -27,7 +28,9 @@ class NewPipeDownloader(private val client: () -> OkHttpClient) : Downloader() {
         }
         if (translated) builder.header("Accept-Language", language)
 
-        (clientOverride.get() ?: client()).newCall(builder.build()).execute().use { response ->
+        val call = (clientOverride.get() ?: client()).newCall(builder.build())
+        onCall.get()?.invoke(call)
+        call.execute().use { response ->
             if (response.code == 429) throw ReCaptchaException("reCaptcha Challenge requested", request.url())
             return Response(
                 response.code,
@@ -44,6 +47,8 @@ class NewPipeDownloader(private val client: () -> OkHttpClient) : Downloader() {
 
         /** Set around a blocking extractor call to send its requests another way (the bypass checking a route). */
         val clientOverride = ThreadLocal<OkHttpClient?>()
+
+        internal val onCall = ThreadLocal<(Call) -> Unit>()
 
         /** Set around a blocking extractor call to keep what it gets for [replay]. */
         internal val observer = ThreadLocal<EarlyStreams?>()

@@ -27,8 +27,11 @@ class ErrorLogTest {
     }
 
     @Test
-    fun leavesOrdinaryLinesAlone() {
+    fun removesVideoIdsAndRoutes() {
         val line = "W PagedList: Page failed: IOException: timeout (youtube.com/watch?v=dQw4w9WgXcQ)"
-        assertEquals(line, ErrorLog.redact(line))
+        assertEquals(line.replace("dQw4w9WgXcQ", "[id]"), ErrorLog.redact(line))
+        val log = ErrorLog.redact("route SOCKS @ proxy.local/<unresolved>:8080\n[player] dQw4w9WgXcQ: source built in 1 ms")
+        assertFalse(log.contains("proxy.local"))
+        assertFalse(log.contains("dQw4w9WgXcQ"))
     }
 }

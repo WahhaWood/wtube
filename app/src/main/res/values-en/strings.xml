@@ -335,7 +335,7 @@
     <string name="settings_pure_black">Pure black background</string>
     <string name="settings_pure_black_summary">For AMOLED screens: page backgrounds are fully black</string>
     <string name="settings_share_log">Share error log</string>
-    <string name="settings_share_log_summary">Crashes and errors since this start, without cookies or stream links</string>
+    <string name="settings_share_log_summary">Saved errors from earlier runs, current system logs and device details. Review before sharing.</string>
     <string name="settings_share_log_failed">Could not collect the log</string>
     <string name="settings_backup">Backup</string>
     <string name="settings_backup_export">Save to a file</string>
@@ -528,4 +528,27 @@
     <string name="dpi_channel">Blocking bypass</string>
     <string name="dpi_broken_title">The bypass stopped working</string>
     <string name="dpi_broken_text">YouTube is not loading again. Find a way again?</string>
+    <string name="load_next">Load more</string>
+    <string name="shorts_pause">Pause</string>
+    <string name="shorts_paused">Paused</string>
+    <string name="shorts_playing">Playing</string>
+    <string name="input_too_large">File too large. Backup limit 16 MiB, cookie limit 256 KiB</string>
+    <string name="backup_invalid">Cannot open backup. Check the version, dates and durations</string>
+    <string name="cookie_read_failed">Could not read cookies</string>
+    <string name="settings_write_failed">Could not save settings</string>
+    <string name="playlist_play_count">Videos selected for playback — %1$s</string>
+    <string name="playlist_partial">Could not fetch the next page. Videos loaded — %1$d.</string>
+    <string name="playlist_use_loaded">Use loaded videos</string>
+    <string name="log_review">Review log</string>
+    <string name="log_clear">Clear saved entries</string>
+    <string name="download_missing">File missing. Download again</string>
+    <string name="download_storage">Storage unavailable</string>
+    <string name="queue_failed">Could not play “%1$s”. The video is still in the queue.</string>
+    <string name="queue_skip_failed">Skip</string>
+    <string name="caption_data">Translation may download a model of about 30 MB per language.</string>
+    <string name="caption_network">Could not load captions. Retry in the captions menu.</string>
+    <string name="caption_empty">Empty caption track. Choose another.</string>
+    <string name="caption_unsupported">Translation unavailable for this language. Choose the original track.</string>
+    <string name="caption_loading">Preparing the model and translating captions…</string>
+    <string name="caption_model_failed">Translation failed. Retry or select the original in the captions menu.</string>
 </resources>

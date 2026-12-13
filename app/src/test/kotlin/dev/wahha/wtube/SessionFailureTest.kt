@@ -1,7 +1,10 @@
 package dev.wahha.wtube
 
+import com.grack.nanojson.JsonParser
 import dev.wahha.wtube.data.innertube.Failure
+import dev.wahha.wtube.data.innertube.InnerTube
 import dev.wahha.wtube.data.innertube.failureOf
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
@@ -9,8 +12,17 @@ import org.junit.Test
 class SessionFailureTest {
     @Test fun unauthorizedRejectsSession() = assertEquals(Failure.SessionRejected, failureOf(401, ""))
 
-    @Test fun jsonForbiddenRejectsSession() =
-        assertEquals(Failure.SessionRejected, failureOf(403, """{"error":{"status":"PERMISSION_DENIED"}}"""))
+    @Test fun jsonForbiddenNeedsConfirmation() =
+        assertEquals(Failure.Http, failureOf(403, """{"error":{"status":"PERMISSION_DENIED"}}"""))
+
+    @Test fun onlyConfirmedLogoutExpiresTheAccountAfterForbidden() = runBlocking {
+        suspend fun check(loggedOut: Boolean) = InnerTube.confirmsLogout("browse/edit_playlist") {
+            JsonParser.`object`().from("""{"responseContext":{"mainAppWebResponseContext":{"loggedOut":$loggedOut}}}""")
+        }
+        assertEquals(false, check(false))
+        assertEquals(true, check(true))
+        assertEquals(false, InnerTube.confirmsLogout("account/account_menu") { error("recursive menu request") })
+    }
 
     @Test fun botCheckPageIsNotAnExpiredSession() {
         assertEquals(Failure.Antibot, failureOf(403, "<html>Our systems have detected unusual traffic from your network</html>"))

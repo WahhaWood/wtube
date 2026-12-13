@@ -57,6 +57,7 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -102,7 +103,7 @@ import dev.wahha.wtube.ui.components.OfflineState
 import dev.wahha.wtube.ui.components.SaveSheet
 import dev.wahha.wtube.ui.components.SubscribeButton
 import dev.wahha.wtube.ui.components.isNetworkError
-import dev.wahha.wtube.ui.components.launchAction
+import dev.wahha.wtube.ui.components.launchExclusive
 import dev.wahha.wtube.ui.components.recommendedFilter
 import dev.wahha.wtube.ui.components.shareVideo
 import dev.wahha.wtube.ui.components.subscribersText
@@ -123,6 +124,7 @@ import dev.wahha.wtube.ui.icon.WIcons
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import org.schabi.newpipe.extractor.Page
 import java.text.DateFormat
@@ -289,16 +291,20 @@ class VideoViewModel internal constructor(private val source: VideoSource) : Vie
                     Downloads.finished(id, audioOnly = false)?.let { this@VideoViewModel.details = offlineDetails(it.video) }
                 }
                 val details = try {
-                    existing ?: source.video(id) { viewModelScope.launch { if (this@VideoViewModel.id == id) streamsReady = id } }
+                    existing ?: source.video(id) { launch { if (this@VideoViewModel.id == id) streamsReady = id } }
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
                     // Offline, a downloaded video still has its page: what was saved with the download.
                     (Downloads.finished(id, audioOnly = false) ?: Downloads.finished(id, audioOnly = true))?.let { offlineDetails(it.video) } ?: throw e
                 }
+                ensureActive()
+                if (this@VideoViewModel.id != id) return@launch
                 this@VideoViewModel.details = details
                 comments?.list?.refresh()
                 val watched = watch.await()
+                ensureActive()
+                if (this@VideoViewModel.id != id) return@launch
                 heatmap = watched?.heatmap.orEmpty()
                 if (chat == null) chat = watched?.chat?.let(::ChatState)
                 watched?.state?.let { s ->
@@ -308,6 +314,9 @@ class VideoViewModel internal constructor(private val source: VideoSource) : Vie
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
+                ensureActive()
+                if (this@VideoViewModel.id != id) return@launch
+                if (playPending) PlayQueue.fail(id)
                 error = e
                 if (MembersOnly.refused(e)) membersOnly = watch?.await()?.video
             }
@@ -348,8 +357,10 @@ class VideoViewModel internal constructor(private val source: VideoSource) : Vie
         val account = owner?.takeIf { it === Account.active } ?: return
         val before = state ?: return
         val rating = if (before.like == status) LikeStatus.INDIFFERENT else status
-        state = before.copy(like = rating)
-        launchAction(onFailure = { if (this.id == id && owner === account) state = state?.copy(like = before.like) }) { Actions.rate(id, rating, account) }
+        launchExclusive(account, "video:$id", onFailure = { if (this.id == id && owner === account) state = state?.copy(like = before.like) }) {
+            state = before.copy(like = rating)
+            Actions.rate(id, rating, account)
+        }
     }
 
     fun subscribe(subscribe: Boolean) {
@@ -357,8 +368,10 @@ class VideoViewModel internal constructor(private val source: VideoSource) : Vie
         val account = owner?.takeIf { it === Account.active } ?: return
         val before = state ?: return
         val channel = before.channelId ?: return
-        state = before.copy(subscribed = subscribe)
-        launchAction(onFailure = { if (this.id == id && owner === account) state = state?.copy(subscribed = before.subscribed) }) { Actions.subscribe(channel, subscribe, account) }
+        launchExclusive(account, "channel:$channel", onFailure = { if (this.id == id && owner === account) state = state?.copy(subscribed = before.subscribed) }) {
+            state = before.copy(subscribed = subscribe)
+            Actions.subscribe(channel, subscribe, account)
+        }
     }
 
     fun playStarted() {
@@ -377,7 +390,7 @@ class VideoViewModel internal constructor(private val source: VideoSource) : Vie
 
     /** The video "next" plays: the queue's first, else the first related one not watched yet, as autoplay picks. */
     fun playNext() {
-        val next = PlayQueue.pop() ?: NextVideo.pick(nextCandidates(), History.entries.value.mapTo(HashSet()) { it.video.id }, orWatched = true)
+        val next = PlayQueue.items.value.firstOrNull()?.let(PlayQueue::select) ?: NextVideo.pick(nextCandidates(), History.entries.value.mapTo(HashSet()) { it.video.id }, orWatched = true)
         next?.let { open(it.id) }
     }
 
@@ -390,6 +403,7 @@ class VideoViewModel internal constructor(private val source: VideoSource) : Vie
     }
 
     fun close() {
+        PlayQueue.cancelSelection()
         job?.cancel()
         id = null
         details = null
@@ -514,7 +528,7 @@ private fun Details(vm: VideoViewModel, details: VideoDetails, comments: VideoCo
     if (downloading) DownloadSheet(video, onDismiss = { downloading = false })
     if (transcriptOpen) TranscriptSheet(video.id, details.captions, onSeek, onDismiss = { transcriptOpen = false })
     LazyColumn(
-        Modifier.fillMaxSize(),
+        Modifier.fillMaxSize().testTag("video_details"),
         contentPadding = PaddingValues(bottom = systemBottom() + 16.dp),
     ) {
         item(key = "title") {

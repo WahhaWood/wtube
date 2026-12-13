@@ -133,7 +133,7 @@ class HomeViewModel : ViewModel() {
         watched = if (Settings.current.value.hideWatchedRecommended) entries.map { it.video.id }.toSet() else emptySet()
         signedIn = Account.active != null
         hasSource = signedIn || seeds.isNotEmpty()
-        if (hasSource == true) feed.refresh(pullToRefresh)
+        if (hasSource == true) feed.refresh(pullToRefresh) else feed.clear()
     }
 
     private object Unloaded
@@ -198,7 +198,7 @@ fun HomeScreen(vm: HomeViewModel = viewModel()) {
                 else -> {
                     staleStrip(feed)
                     items(shown, key = { it.url }) { ItemView(it, recommended = true) }
-                    fullRow(key = "footer") { ListFooter(feed.loading, feed.pageError, feed::retry) }
+                    fullRow(key = "footer") { ListFooter(feed.loading, feed.pageError, feed::retry, feed.needsMore) }
                 }
             }
         }

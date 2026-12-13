@@ -39,6 +39,8 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.wahha.wtube.R
+import dev.wahha.wtube.data.account.Account
+import dev.wahha.wtube.data.account.Session
 import dev.wahha.wtube.data.innertube.Actions
 import dev.wahha.wtube.data.innertube.PlaylistOption
 import dev.wahha.wtube.ui.icon.Add
@@ -67,6 +69,21 @@ fun launchAction(@StringRes done: Int? = null, arg: String? = null, onFailure: (
         } catch (e: Exception) {
             onFailure()
             Notices.failed(e)
+        }
+    }
+}
+
+// Acquired on the main thread before updating the displayed rating.
+private val pending = mutableSetOf<Pair<Session, String>>()
+
+internal fun launchExclusive(owner: Session, target: String, onFailure: () -> Unit, block: suspend () -> Unit) {
+    val key = owner to target
+    if (owner !== Account.active || !pending.add(key)) return
+    launchAction(onFailure = onFailure) {
+        try {
+            block()
+        } finally {
+            pending.remove(key)
         }
     }
 }

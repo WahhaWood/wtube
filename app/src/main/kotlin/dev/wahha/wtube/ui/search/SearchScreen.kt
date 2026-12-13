@@ -91,6 +91,7 @@ import dev.wahha.wtube.ui.icon.WIcons
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
 class SearchViewModel : ViewModel() {
@@ -106,6 +107,7 @@ class SearchViewModel : ViewModel() {
     private var suggestJob: Job? = null
 
     fun onQueryChange(text: String) {
+        suggestions = emptyList()
         query = text
         suggestJob?.cancel()
         if (text.isBlank()) {
@@ -114,7 +116,8 @@ class SearchViewModel : ViewModel() {
         }
         suggestJob = viewModelScope.launch {
             delay(250)
-            suggestions = runCatching { YouTube.suggestions(text) }.getOrDefault(suggestions)
+            val result = runCatching { YouTube.suggestions(text) }.getOrDefault(emptyList())
+            if (query == text && isActive) suggestions = result
         }
     }
 
@@ -123,6 +126,8 @@ class SearchViewModel : ViewModel() {
         if (q.isEmpty()) return
         query = q
         suggestJob?.cancel()
+        suggestions = emptyList()
+        if (q != submitted) results.clear()
         submitted = q
         SearchHistory.record(q)
         results.refresh()
@@ -138,6 +143,7 @@ class SearchViewModel : ViewModel() {
     /** Back to an empty search, as when the tab is first opened. */
     fun clear() {
         reset()
+        results.clear()
         submitted = null
     }
 }
@@ -322,14 +328,14 @@ private fun Results(vm: SearchViewModel, onScroll: () -> Unit) {
         vm.submitted == null -> MessageState(WIcons.Search, stringResource(R.string.search_start))
         results.initialLoading -> FeedSkeleton(Modifier.padding(top = 8.dp).padding(horizontal = gridSide()))
         results.items.isEmpty() && results.error != null -> ErrorState(results.error!!, results::retry)
-        results.items.isEmpty() && !results.loading -> MessageState(WIcons.Search, stringResource(R.string.search_empty))
+        results.items.isEmpty() && results.endReached && !results.loading -> MessageState(WIcons.Search, stringResource(R.string.search_empty))
         else -> FeedGrid(
             state = listState,
             modifier = Modifier.fillMaxSize().testTag("search_results"),
             contentPadding = PaddingValues(top = 8.dp, bottom = bottom),
         ) {
             items(results.items.filter(recommended), key = { it.url }) { ItemView(it, recommended = true) }
-            fullRow(key = "footer") { ListFooter(results.loading, results.error, results::retry) }
+            fullRow(key = "footer") { ListFooter(results.loading, results.error, results::retry, results.needsMore) }
             fullRow(key = "end") { Spacer(Modifier.height(8.dp)) }
         }
     }

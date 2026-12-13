@@ -91,7 +91,7 @@ fun FeedScreen(browseId: String) {
             else -> {
                 staleStrip(list)
                 items(list.items, key = { it.url }) { ItemView(it, compact = true) }
-                fullRow(key = "footer") { ListFooter(list.loading, list.pageError, list::retry) }
+                fullRow(key = "footer") { ListFooter(list.loading, list.pageError, list::retry, list.needsMore) }
             }
         }
     }

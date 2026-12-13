@@ -77,7 +77,8 @@ The screenshots show the Russian interface; the app also speaks English.
 
 - Signed in with "Send views to YouTube" on, views go into the YouTube account's history; signed out or with the setting off, they don't.
 - History, watch stats, searches and hidden items are kept only on the phone and shared by all accounts: the app is personal. Signing out can wipe them with a checkbox in the "Sign out" dialog.
-- Android system backup and transfer to a new phone are off: nothing goes to the cloud or another device. Transfer is only by a file from Settings; that file is not encrypted (watch and search history, stats, settings; the account sign-in is not in it).
+- Android system backup and transfer to a new phone are off: nothing goes to the cloud or another device. Transfer is only by a file from Settings; that file is not encrypted (watch and search history, stats, settings; the account sign-in is not in it). The transfer file is limited to 16 MiB and the sign-in cookie file to 256 KiB.
+- Settings lets you review a diagnostic report before sharing and clear saved entries. Reports include errors from earlier runs, system log lines and device information. Review the text before sending.
 - With "Dislikes" on (on by default) the open video's id goes to the Return YouTube Dislike service. Can be turned off in Settings.
 - SponsorBlock (on by default) gets the first 4 characters of the video id's hash, not the id itself, and your IP. Can be turned off in Settings.
 - DeArrow (off by default) is the same service and works the same way: 4 characters of the id's hash and your IP, only for the open video.

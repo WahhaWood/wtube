@@ -23,6 +23,7 @@ import dev.wahha.wtube.data.account.SessionExpiredException
 import dev.wahha.wtube.data.errorDetail
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.launch
 import org.schabi.newpipe.extractor.Page
@@ -59,7 +60,8 @@ class PagedList<T>(
     var loadedAt by mutableStateOf<Long?>(null)
         private set
 
-    private var next: Page? = null
+    internal var next: Page? = null
+        private set
     private var job: Job? = null
     private var slot: ListSlot<T>? = null
 
@@ -73,6 +75,27 @@ class PagedList<T>(
 
     /** A failure to show at the end of the list; a stale list tells about its own at the top ([staleStrip]). */
     val pageError get() = error.takeUnless { stale }
+
+    var needsMore by mutableStateOf(false)
+        private set
+    private val visited = mutableSetOf<Pair<String?, String?>>()
+
+    fun clear() {
+        job?.cancel()
+        job = null
+        items = emptyList()
+        slot = null
+        next = null
+        held = null
+        loading = false
+        refreshing = false
+        stale = false
+        error = null
+        loadedAt = null
+        endReached = true
+        needsMore = false
+        nearTop = true
+    }
 
     fun refresh(pullToRefresh: Boolean = false) = restart(pullToRefresh, replaceNow = pullToRefresh)
 
@@ -88,7 +111,7 @@ class PagedList<T>(
 
     fun retry() {
         error = null
-        if (items.isEmpty() || stale) restart(pullToRefresh = false, replaceNow = true) else loadMore()
+        if (items.isEmpty() && next == null || stale) restart(pullToRefresh = false, replaceNow = true) else loadMore()
     }
 
     /** Changes the items in place, for an edit the user made to the list itself; the copy on disk follows. */
@@ -107,6 +130,8 @@ class PagedList<T>(
     private fun restart(pullToRefresh: Boolean, replaceNow: Boolean) {
         job?.cancel()
         next = null
+        visited.clear()
+        needsMore = false
         endReached = false
         held = null
         refreshing = pullToRefresh
@@ -131,23 +156,32 @@ class PagedList<T>(
         val job = scope.launch {
             try {
                 if (reset && items.isEmpty()) slot?.read()?.takeIf { it.items.isNotEmpty() }?.let { cached ->
+                    ensureActive()
                     items = cached.items
                     stale = true
                     loadedAt = cached.savedAt
                     onCached(cached)
                 }
-                var page = load(next)
+                val asked = mutableSetOf<Pair<String?, String?>>()
+                suspend fun fetch(cursor: Page?): PageOf<T> {
+                    cursor?.let { asked.add(it.id to it.url) }
+                    val result = load(cursor)
+                    ensureActive()
+                    val following = result.next?.takeUnless { (it.id to it.url) in visited || (it.id to it.url) in asked }
+                    return PageOf(result.items, following)
+                }
+                var page = fetch(next)
                 val base = if (reset) emptyList() else items
                 var merged = (base + page.items).distinctBy(key)
                 // Filtering shorts can empty a page, and a page can hold only items we already have;
                 // keep going a little so the list does not stall.
                 var extra = 0
-                var asked = next
-                while (merged.size == base.size && page.next != null && !page.next.sameAs(asked) && extra++ < 3) {
-                    asked = page.next
-                    page = load(page.next)
+                while (merged.size == base.size && page.next != null && extra++ < 3) {
+                    page = fetch(page.next)
                     merged = (merged + page.items).distinctBy(key)
                 }
+                visited.addAll(asked)
+                needsMore = merged.size == base.size && page.next != null
                 val before = items.size
                 if (reset || before < MAX_CACHED_ITEMS) slot?.write(merged)
                 if (reset && stale && !replaceNow && !nearTop) {
@@ -155,15 +189,14 @@ class PagedList<T>(
                     return@launch
                 }
                 items = merged
-                // The same cursor again with nothing new would loop forever: take it as the end.
-                val stuck = !reset && items.size == before && page.next.sameAs(next)
-                next = page.next.takeUnless { stuck }
+                next = page.next
                 endReached = next == null
                 stale = false
                 loadedAt = System.currentTimeMillis()
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
+                ensureActive()
                 Log.w("PagedList", "Page failed: ${errorDetail(e)}")
                 ErrorLog.note("[feed] page failed: ${errorDetail(e)}")
                 if (reset) {
@@ -270,5 +303,3 @@ private fun PagingEffect(state: Any, loaded: Int, onLoadMore: () -> Unit, positi
         snapshotFlow { Triple(nearEnd, total, loadedNow) }.filter { it.first }.collect { loadMore() }
     }
 }
-
-private fun Page?.sameAs(other: Page?) = this != null && id == other?.id && url == other?.url

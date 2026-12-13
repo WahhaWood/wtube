@@ -365,7 +365,13 @@ private fun mux(video: File, audio: File, tmp: File) {
         muxer.start()
         // Picture and sound interleaved by time, the earlier sample first: players read the file front to back.
         while (true) {
-            val index = sources.indices.filter { sources[it].sampleTime >= 0 }.minByOrNull { sources[it].sampleTime } ?: break
+            val picture = sources[0].sampleTime
+            val sound = sources[1].sampleTime
+            val index = when {
+                picture < 0 && sound < 0 -> break
+                sound < 0 || picture >= 0 && picture <= sound -> 0
+                else -> 1
+            }
             val extractor = sources[index]
             val size = extractor.readSampleData(buffer, 0)
             if (size < 0) break
@@ -376,7 +382,7 @@ private fun mux(video: File, audio: File, tmp: File) {
         }
         muxer.stop()
     } finally {
-        sources.forEach { it.release() }
+        sources.forEach { runCatching { it.release() } }
         muxer.release()
     }
 }

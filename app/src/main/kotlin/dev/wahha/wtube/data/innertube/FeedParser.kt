@@ -24,8 +24,8 @@ class FeedPage(
     val items: List<InfoItem>,
     val continuation: String?,
     val resume: Map<String, ResumeMark> = emptyMap(),
-    /** In a playlist the account may change: each video's place in it (`setVideoId`), by video id, the first place of a video that is in twice. */
-    val setVideoIds: Map<String, String> = emptyMap(),
+    /** Each editable playlist occurrence, by index in the parsed rows. */
+    val occurrences: Map<Int, String> = emptyMap(),
 )
 
 /** A playlist the account may change; [params] goes along with every edit, as the web app sends it. */
@@ -60,7 +60,7 @@ object FeedParser {
         val collector = MultiInfoItemsCollector(ServiceList.YouTube.serviceId)
         var continuation: String? = null
         val resume = HashMap<String, ResumeMark>()
-        val setVideoIds = HashMap<String, String>()
+        val occurrences = HashMap<Int, String>()
 
         fun mark(id: String?, mark: ResumeMark) {
             if (id != null && (mark.startSeconds > 0 || mark.percent > 0)) resume[id] = mark
@@ -90,7 +90,9 @@ object FeedParser {
                             val id = obj.getString("videoId")
                             mark(id, rendererMark(obj))
                             val setVideoId = obj.getString("setVideoId")
-                            if (added && id != null && setVideoId != null) setVideoIds.putIfAbsent(id, setVideoId)
+                            if (added && id != null && !setVideoId.isNullOrEmpty()) {
+                                occurrences[collector.items.lastIndex] = setVideoId
+                            }
                         }
                         key == "lockupViewModel" -> when (obj.getString("contentType")) {
                             "LOCKUP_CONTENT_TYPE_VIDEO" -> {
@@ -111,7 +113,7 @@ object FeedParser {
         }
 
         ContentRoots.forEach { walk(response[it]) }
-        return FeedPage(collector.items, continuation, resume, setVideoIds)
+        return FeedPage(collector.items, continuation, resume, occurrences)
     }
 
     /**

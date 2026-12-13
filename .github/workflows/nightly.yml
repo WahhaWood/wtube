@@ -51,8 +51,7 @@ jobs:
       - name: Summary
         if: always()
         run: |
-          SKIPPED=$(grep -ho 'skipped="[0-9]*"' app/build/test-results/testDebugUnitTest/*.xml 2>/dev/null | grep -o '[0-9]*' | paste -sd+ | bc)
-          echo "Skipped on a YouTube bot check: ${SKIPPED:-0} (streams cannot be fetched from GitHub's IPs)" >> "$GITHUB_STEP_SUMMARY"
+          python3 scripts/smoke-summary.py app/build/test-results/testDebugUnitTest >> "$GITHUB_STEP_SUMMARY"
       - name: Report
         if: failure()
         env:

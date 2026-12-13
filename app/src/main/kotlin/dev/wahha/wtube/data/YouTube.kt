@@ -12,8 +12,10 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import okhttp3.Call
 import okhttp3.Request
 import org.schabi.newpipe.extractor.Image
 import org.schabi.newpipe.extractor.InfoItem
@@ -118,13 +120,15 @@ object YouTube {
     /** An extraction under way (guarded by [streamCache]); [waiting] hear when its streams come ahead of the page. */
     private class Fetch {
         val waiting = ArrayList<() -> Unit>()
+        var readers = 0
+        @Volatile var call: Call? = null
         lateinit var info: Deferred<StreamInfo>
     }
 
     private val fetches = HashMap<String, Fetch>()
 
     // Not the asker's: the service and the screen wait on one fetch, and it fills the cache if one of them leaves.
-    private val fetchScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val fetchScope = CoroutineScope(SupervisorJob() + Dispatchers.IO.limitedParallelism(4))
 
     /**
      * The full stream info, shared by the video screen, the player and downloads so one watch costs one
@@ -139,11 +143,23 @@ object YouTube {
             if (cached?.complete == true) return cached.info
             streamsIn = cached != null
             fetches.getOrPut(id) { startFetch(id, early = onStreams != null) }.also { fetch ->
+                fetch.readers++
                 if (onStreams != null && !streamsIn) fetch.waiting += onStreams
             }
         }
-        if (streamsIn) onStreams?.invoke()
-        return fetch.info.await()
+        try {
+            if (streamsIn) onStreams?.invoke()
+            return fetch.info.await()
+        } finally {
+            synchronized(streamCache) {
+                onStreams?.let { fetch.waiting.remove(it) }
+                if (--fetch.readers == 0 && fetches[id] === fetch) {
+                    fetches.remove(id)
+                    fetch.info.cancel()
+                    fetch.call?.cancel()
+                }
+            }
+        }
     }
 
     /** Called under the [streamCache] lock. */
@@ -153,10 +169,16 @@ object YouTube {
         fetch.info = fetchScope.async {
             try {
                 val scope = this
+                NewPipeDownloader.onCall.set { call ->
+                    fetch.call = call
+                    if (!scope.isActive) call.cancel()
+                }
                 NewPipeDownloader.observer.set(if (early) EarlyStreams { kept -> scope.launch { keepEarly(id, kept, fetch) } } else null)
                 val info = try {
                     StreamInfo.getInfo(service, watchUrl(id))
                 } finally {
+                    NewPipeDownloader.onCall.remove()
+                    fetch.call = null
                     NewPipeDownloader.observer.remove()
                 }
                 synchronized(streamCache) {
@@ -357,7 +379,7 @@ object YouTube {
     private val CanonicalWatch = Regex("<link rel=\"canonical\" href=\"https://www\\.youtube\\.com/watch\\?v=([A-Za-z0-9_-]{11})")
     private val YoutubeHost = Regex("^https?://(www\\.|m\\.)?youtube\\.com/")
 
-    private fun InfoItem.toItem(liveWithoutDuration: Boolean = false): Item? = when (this) {
+    internal fun InfoItem.toItem(liveWithoutDuration: Boolean = false): Item? = when (this) {
         is StreamInfoItem -> if (isShort(this)) null else videoIdOf(url)?.let { id ->
             VideoItem(
                 id = id,

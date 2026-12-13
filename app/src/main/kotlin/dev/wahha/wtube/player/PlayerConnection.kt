@@ -60,6 +60,7 @@ class PlayerConnection(context: Context) {
         restoring = null
         if (player.currentMediaItem?.mediaId == videoId && player.playerError == null) {
             if (paused) return
+            if (player.playbackState == Player.STATE_READY) PlayQueue.ready(videoId)
             if (player.playbackState == Player.STATE_ENDED) player.seekTo(0)
             player.play()
             return

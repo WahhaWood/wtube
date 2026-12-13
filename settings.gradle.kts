@@ -13,7 +13,7 @@ dependencyResolutionManagement {
         mavenCentral()
         // NewPipeExtractor is published only through JitPack.
         maven("https://jitpack.io") {
-            content { includeGroupByRegex("com\\.github\\..*") }
+            content { includeGroup("com.github.TeamNewPipe") }
         }
     }
 }

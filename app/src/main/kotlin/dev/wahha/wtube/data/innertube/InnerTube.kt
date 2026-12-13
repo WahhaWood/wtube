@@ -95,11 +95,15 @@ object InnerTube {
     }
 
     suspend fun post(session: Session?, endpoint: String, fill: JsonBuilder<JsonObject>.() -> Unit = {}): JsonObject {
-        val json = rawPost(session, endpoint, fill)
+        val json = try {
+            rawPost(session, endpoint, fill)
+        } catch (e: InnerTubeHttpException) {
+            if (e.code == 403 && session != null && confirmsLogout(endpoint) { rawPost(session, ACCOUNT_MENU) }) throw expired(session)
+            throw e
+        }
         if (session != null && isLoggedOut(json)) {
-            // One "logged out" answer can be a hiccup; the session is dropped only when the account menu agrees.
-            val again = if (endpoint == ACCOUNT_MENU) json else rawPost(session, ACCOUNT_MENU)
-            if (isLoggedOut(again)) throw expired(session)
+            if (endpoint == ACCOUNT_MENU || isLoggedOut(rawPost(session, ACCOUNT_MENU))) throw expired(session)
+            throw ActionRejectedException("Signed-out response")
         }
         return json
     }
@@ -120,6 +124,9 @@ object InnerTube {
                 .build()
             parseJson(request.url.encodedPath, execute(session, request)).let { if (hl == "en") it else YouTubeLanguage.toEnglish(it) }
         }
+
+    internal suspend fun confirmsLogout(endpoint: String, menu: suspend () -> JsonObject): Boolean =
+        endpoint != ACCOUNT_MENU && isLoggedOut(menu())
 
     private fun isLoggedOut(json: JsonObject): Boolean =
         json.getObject("responseContext").getObject("mainAppWebResponseContext").getBoolean("loggedOut", false)
@@ -144,7 +151,7 @@ object InnerTube {
 
     /** Marks the stored session expired; a candidate still being checked at sign-in is just rejected. */
     private fun expired(session: Session): SessionExpiredException {
-        if (session == Account.session.value) Account.expire()
+        if (session === Account.session.value) Account.expire()
         return SessionExpiredException()
     }
 
@@ -198,14 +205,11 @@ internal enum class Failure { SessionRejected, Antibot, Http }
 
 private val antibotMarks = listOf("unusual traffic", "captcha", "/sorry/", "not a robot")
 
-/**
- * 401 means the cookies are refused. 403 does too, unless the body is Google's bot-check page (HTML, not
- * the JSON error of the API): that one says nothing about the session. 429 is always rate limiting.
- */
+// An operation-specific 403 needs independent session confirmation.
 internal fun failureOf(code: Int, body: String): Failure = when {
     code == 429 -> Failure.Antibot
     code == 401 -> Failure.SessionRejected
-    code == 403 -> if (antibotMarks.any { body.contains(it, ignoreCase = true) }) Failure.Antibot else Failure.SessionRejected
+    code == 403 -> if (antibotMarks.any { body.contains(it, ignoreCase = true) }) Failure.Antibot else Failure.Http
     else -> Failure.Http
 }
 

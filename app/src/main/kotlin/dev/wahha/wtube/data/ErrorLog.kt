@@ -23,7 +23,7 @@ object ErrorLog {
     // Warnings and errors from everyone in the process, plus our own notable events at info level. libc only
     // from errors up: MIUI floods it with property-access warnings, thousands per video, fatal signals are F.
     // gralloc4 only when fatal: MediaTek logs "Empty SMPTE 2094-40 data" as an error for every video frame.
-    private val LogcatFilter = listOf("PlaybackService:I", "WTubeSource:I", "Account:I", "libc:E", "gralloc4:F", "*:W")
+    private val LogcatFilter = listOf("libc:E", "gralloc4:F", "*:W")
     private const val MAX_EVENT_BYTES = 64 * 1024
     private var crashes: File? = null
     private var events: File? = null
@@ -65,6 +65,14 @@ object ErrorLog {
     /** One thread for [note], so lines keep their order. */
     private val writer = Executors.newSingleThreadExecutor { Thread(it, "ErrorLog").apply { isDaemon = true } }
 
+    suspend fun clear(context: Context) = withContext(Dispatchers.IO) {
+        writer.submit {
+            listOfNotNull(events, crashes, File(context.cacheDir, "logs/wtube-log.txt")).forEach {
+                check(!it.exists() || it.delete())
+            }
+        }.get()
+    }
+
     /** Writes the report into the cache for sharing: versions, saved crashes, then this run's log. */
     suspend fun report(context: Context): File = withContext(Dispatchers.IO) {
         // Notes still on their way to the file go in too.
@@ -101,11 +109,16 @@ object ErrorLog {
     // The header carries one hash per scheme: SAPISIDHASH, SAPISID1PHASH, SAPISID3PHASH.
     private val AuthHeader = Regex("""\b(SAPISID\w*HASH)\s+\S+""")
 
+    private val VideoId = Regex("""(\[player] |[?&]v=|youtu\.be/|/shorts/|(?:for|on|of|refreshing|Fetching) )[A-Za-z0-9_-]{11}(?![A-Za-z0-9_-])""")
+    private val Address = Regex("""(?i)(?:[\w.-]+/)?(?:<unresolved>|\[[a-f0-9:%.]+]|[a-z][\w.-]*|\d+(?:\.\d+){3}):\d{1,5}\b|(?:\d{1,3}\.){3}\d{1,3}""")
+
     /** Cuts stream links (they name the IP and session) and cookie values out of [text]. */
     fun redact(text: String): String = text
         .replace(StreamLink, "[googlevideo link]")
         .replace(CookieValue) { "${it.groupValues[1]}=[cut]" }
         .replace(AuthHeader) { "${it.groupValues[1]} [cut]" }
+        .replace(Address, "[address]")
+        .replace(VideoId) { it.groupValues[1] + "[id]" }
 
     private fun timestamp() = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.ROOT).format(Date())
 }

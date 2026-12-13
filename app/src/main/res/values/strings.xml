@@ -346,7 +346,7 @@
     <string name="settings_pure_black">Чистый чёрный фон</string>
     <string name="settings_pure_black_summary">Для AMOLED-экранов: фон страниц полностью чёрный</string>
     <string name="settings_share_log">Поделиться журналом ошибок</string>
-    <string name="settings_share_log_summary">Падения и ошибки этого запуска, без cookies и ссылок на потоки</string>
+    <string name="settings_share_log_summary">Сохранённые ошибки прошлых запусков, текущий системный журнал и сведения об устройстве. Проверьте перед отправкой.</string>
     <string name="settings_share_log_failed">Не получилось собрать журнал</string>
     <string name="settings_backup">Резервная копия</string>
     <string name="settings_backup_export">Сохранить в файл</string>
@@ -545,4 +545,27 @@
     <string name="dpi_channel">Обход блокировок</string>
     <string name="dpi_broken_title">Обход перестал работать</string>
     <string name="dpi_broken_text">YouTube снова не грузится. Подобрать способ заново?</string>
+    <string name="load_next">Загрузить ещё</string>
+    <string name="shorts_pause">Пауза</string>
+    <string name="shorts_paused">На паузе</string>
+    <string name="shorts_playing">Воспроизводится</string>
+    <string name="input_too_large">Превышен размер файла. Лимит копии 16 МиБ, cookies 256 КиБ</string>
+    <string name="backup_invalid">Не удалось открыть копию. Проверьте версию, даты и длительности</string>
+    <string name="cookie_read_failed">Не удалось прочитать cookies</string>
+    <string name="settings_write_failed">Не удалось сохранить настройки</string>
+    <string name="playlist_play_count">Выбрано видео для воспроизведения — %1$s</string>
+    <string name="playlist_partial">Загружено видео — %1$d. Не удалось получить следующую страницу.</string>
+    <string name="playlist_use_loaded">Только загруженные</string>
+    <string name="log_review">Просмотр журнала</string>
+    <string name="log_clear">Удалить сохранённые записи</string>
+    <string name="download_missing">Файл удалён. Скачайте заново</string>
+    <string name="download_storage">Накопитель недоступен</string>
+    <string name="queue_failed">Не удалось воспроизвести «%1$s». Видео осталось в очереди.</string>
+    <string name="queue_skip_failed">Пропустить</string>
+    <string name="caption_data">Для перевода может потребоваться загрузка языковой модели, около 30 МБ на язык.</string>
+    <string name="caption_network">Не удалось загрузить субтитры. Повторите в меню субтитров.</string>
+    <string name="caption_empty">Дорожка субтитров пуста. Выберите другую.</string>
+    <string name="caption_unsupported">Язык перевода не поддерживается. Выберите оригинал.</string>
+    <string name="caption_loading">Подготовка модели и перевод субтитров…</string>
+    <string name="caption_model_failed">Ошибка перевода. Повторите или выберите оригинал в меню субтитров.</string>
 </resources>

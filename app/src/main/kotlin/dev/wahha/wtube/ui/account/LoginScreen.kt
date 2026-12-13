@@ -48,6 +48,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
@@ -57,13 +58,16 @@ import androidx.webkit.WebViewFeature
 import dev.wahha.wtube.R
 import dev.wahha.wtube.data.AppLocale
 import dev.wahha.wtube.data.ErrorLog
+import dev.wahha.wtube.data.InputTooLarge
 import dev.wahha.wtube.data.account.Account
 import dev.wahha.wtube.data.account.Cookies
 import dev.wahha.wtube.data.account.SignInException
 import dev.wahha.wtube.data.errorDetail
 import dev.wahha.wtube.data.innertube.hostIn
+import dev.wahha.wtube.data.readLimited
 import dev.wahha.wtube.dpi.Dpi
 import dev.wahha.wtube.ui.components.LocalNavigator
+import dev.wahha.wtube.ui.components.Notices
 import dev.wahha.wtube.ui.components.errorMessage
 import dev.wahha.wtube.ui.icon.ArrowBack
 import dev.wahha.wtube.ui.icon.ContentPaste
@@ -266,9 +270,15 @@ private fun CookiePaste(busy: Boolean, onSubmit: (Map<String, String>) -> Unit) 
         uri ?: return@rememberLauncherForActivityResult
         // Off the main thread, and a provider that refuses or a file that is gone is not a crash.
         scope.launch {
-            withContext(Dispatchers.IO) {
-                runCatching { context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() } }.getOrNull()
-            }?.let { text = it }
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    val raw = context.contentResolver.openInputStream(uri)?.use { it.readLimited(256 * 1024) } ?: error("No input")
+                    Cookies.fromUserInput(raw)
+                }
+            }
+            result.onSuccess { text = ""; onSubmit(it) }.onFailure {
+                Notices.show(if (it is InputTooLarge) R.string.input_too_large else R.string.cookie_read_failed)
+            }
         }
     }
     Column(
@@ -278,7 +288,8 @@ private fun CookiePaste(busy: Boolean, onSubmit: (Map<String, String>) -> Unit) 
         Text(stringResource(R.string.login_cookies_help), style = MaterialTheme.typography.bodyMedium)
         OutlinedTextField(
             value = text,
-            onValueChange = { text = it },
+            onValueChange = { if (it.length <= 256 * 1024) text = it else Notices.show(R.string.input_too_large) },
+            visualTransformation = PasswordVisualTransformation(),
             label = { Text(stringResource(R.string.login_cookies_hint)) },
             // A password keyboard keeps the session out of the keyboard's suggestions and learned words.
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrectEnabled = false),

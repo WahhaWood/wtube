@@ -76,6 +76,26 @@ class PagedListTest {
         assertTrue("calls=$calls", calls <= 4)
     }
 
+    @Test fun retryContinuesAfterFourEmptyPages() {
+        var calls = 0
+        val list = list {
+            if (++calls == 5) PageOf(listOf("visible"), null) else PageOf(emptyList(), cursor("n$calls"))
+        }
+        list.refresh()
+        assertTrue(list.needsMore)
+        list.retry()
+        assertEquals(listOf("visible"), list.items)
+        assertTrue(list.endReached)
+    }
+
+    @Test fun cyclicCursorsStopAtTheFirstRepeat() {
+        var calls = 0
+        val list = list { PageOf(emptyList(), cursor((calls++ % 2).toString())) }
+        list.refresh()
+        assertTrue(list.endReached)
+        assertEquals(3, calls)
+    }
+
     @Test fun failureKeepsItemsAndAllowsRetry() {
         var fail = true
         val list = list {

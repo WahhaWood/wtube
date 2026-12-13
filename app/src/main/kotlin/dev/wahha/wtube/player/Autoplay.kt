@@ -9,7 +9,6 @@ import dev.wahha.wtube.data.movedBefore
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.getAndUpdate
 import kotlinx.coroutines.flow.update
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.builtins.ListSerializer
@@ -21,7 +20,7 @@ import kotlin.math.abs
 // (which shows it): both run in the app's one process, like the YouTube cache and Settings.current.
 
 /** The next video, played by [PlaybackService] at [atMs] (elapsed realtime) while the end screen counts down. */
-class Upcoming(val video: VideoItem, val atMs: Long)
+class Upcoming(val video: VideoItem, val atMs: Long, val queued: Boolean = false)
 
 object Autoplay {
     private val state = MutableStateFlow<Upcoming?>(null)
@@ -39,12 +38,12 @@ object Autoplay {
 
     internal val allowed get() = visible || Settings.current.value.backgroundPlayback
 
-    fun schedule(video: VideoItem, delayMs: Long) {
-        state.value = Upcoming(video, SystemClock.elapsedRealtime() + delayMs)
+    fun schedule(video: VideoItem, delayMs: Long, queued: Boolean = false) {
+        state.value = Upcoming(video, SystemClock.elapsedRealtime() + delayMs, queued)
     }
 
     fun playNow() {
-        state.value = state.value?.let { Upcoming(it.video, SystemClock.elapsedRealtime()) }
+        state.value = state.value?.let { Upcoming(it.video, SystemClock.elapsedRealtime(), it.queued) }
     }
 
     fun cancel() {
@@ -60,7 +59,8 @@ object Autoplay {
  */
 object PlayQueue {
     private val state = MutableStateFlow<List<VideoItem>>(emptyList())
-    private val disk = JsonFile("PlayQueue", ListSerializer(VideoItem.serializer())) { state.value }
+    private fun queueFile() = JsonFile("PlayQueue", ListSerializer(VideoItem.serializer())) { state.value }
+    @Volatile private var disk = queueFile()
     private var file: File? = null
     val items: StateFlow<List<VideoItem>> = state.asStateFlow()
 
@@ -73,38 +73,63 @@ object PlayQueue {
 
     internal fun load(from: File) {
         file = from
-        disk.load(from) { saved -> state.update { (it + saved.orEmpty()).distinctBy { video -> video.id } } }
+        val source = queueFile().also { disk = it }
+        source.load(from) { saved ->
+            state.update { if (disk === source) (it + saved.orEmpty()).distinctBy { video -> video.id } else it }
+        }
     }
 
     fun playNext(video: VideoItem) = change { listOf(video) + it.without(video.id) }
 
     fun add(video: VideoItem) = change { it.without(video.id) + video }
 
-    fun replace(videos: List<VideoItem>) = change { videos.distinctBy { it.id } }
+    fun replace(videos: List<VideoItem>) = disk.overwrite { cancelSelection(); state.value = videos.distinctBy { it.id } }
 
     fun remove(id: String) = change { it.without(id) }
 
     /** Puts [id] right above [before], or last when null. */
     fun move(id: String, before: String?) = change { it.movedBefore(VideoItem::id, id, before) }
 
-    fun clear() = change { emptyList() }
+    fun clear() = disk.overwrite { cancelSelection(); state.value = emptyList() }
 
-    /** Takes the first video off the queue. */
-    fun pop(): VideoItem? {
-        val before = state.getAndUpdate { if (it.isEmpty()) it else it.drop(1) }
-        // Every video end asks; an empty queue has nothing to write.
-        if (before.isNotEmpty()) disk.save()
-        return before.firstOrNull()
+    private var pending: VideoItem? = null
+    private val failure = MutableStateFlow<VideoItem?>(null)
+    val failed = failure.asStateFlow()
+
+    fun select(video: VideoItem): VideoItem {
+        failure.value = null
+        pending = video
+        return video
+    }
+
+    fun isPending(video: VideoItem) = pending === video && state.value.any { it === video }
+
+    fun ready(id: String) {
+        val video = pending ?: return
+        if (video.id != id) return
+        cancelSelection()
+        change { list -> list.filterNot { it === video } }
+    }
+
+    fun fail(id: String) {
+        failure.value = pending?.takeIf { it.id == id && isPending(it) }
+    }
+
+    fun cancelSelection() {
+        pending = null
+        failure.value = null
     }
 
     /** The app is being closed by hand: at once, not by the writer, as the process goes right after. */
     fun forget() {
-        state.value = emptyList()
+        cancelSelection()
+        disk.overwrite(persist = false) { state.value = emptyList() }
         file?.delete()
     }
 
     private fun change(block: (List<VideoItem>) -> List<VideoItem>) {
         state.update(block)
+        pending?.let { if (!isPending(it)) cancelSelection() }
         disk.save()
     }
 
@@ -165,7 +190,6 @@ object SleepTimer {
     }
 
     private fun set(sleep: Sleep?) {
-        state.value = sleep
-        disk.save()
+        disk.overwrite { state.value = sleep }
     }
 }

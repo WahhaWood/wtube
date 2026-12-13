@@ -16,6 +16,7 @@ import dev.wahha.wtube.data.innertube.Actions
 import dev.wahha.wtube.data.innertube.Feeds
 import dev.wahha.wtube.ui.components.PagedList
 import dev.wahha.wtube.ui.components.launchAction
+import dev.wahha.wtube.ui.components.launchExclusive
 import kotlinx.coroutines.CoroutineScope
 import org.schabi.newpipe.extractor.Page
 import kotlin.coroutines.cancellation.CancellationException
@@ -117,7 +118,9 @@ class VideoComments(
         val actions = comment.actions ?: return
         val liked = isLiked(comment)
         val token = (if (liked) actions.unlike else actions.like) ?: return
-        likes[comment.id] = !liked
-        launchAction(onFailure = { likes[comment.id] = liked }) { Actions.commentAction(token) }
+        launchExclusive(owner, "comment:" + comment.id, onFailure = { likes[comment.id] = liked }) {
+            likes[comment.id] = !liked
+            Actions.commentAction(token)
+        }
     }
 }

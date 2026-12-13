@@ -14,10 +14,10 @@ import java.net.SocketTimeoutException
 import java.security.MessageDigest
 import java.security.SecureRandom
 import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.Executors
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.Semaphore
+import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -49,7 +49,15 @@ class Relay(
     private val maxAttempts: Int = MAX_ATTEMPTS,
 ) : Closeable {
     private val server = ServerSocket(0, 64, InetAddress.getByName("127.0.0.1"))
-    private val pool = Executors.newCachedThreadPool { r -> Thread(r, "relay").apply { isDaemon = true } }
+    // One acceptor and two independent blocking directions per client. Probes never wait on these workers.
+    private val pool = workers("relay", 1 + MAX_CLIENTS * 2)
+    private val probes = workers("relay-probe", 12)
+
+    private fun workers(name: String, size: Int) =
+        ThreadPoolExecutor(size, size, 30, TimeUnit.SECONDS, LinkedBlockingQueue()) { task ->
+            Thread(task, name).apply { isDaemon = true }
+        }.apply { allowCoreThreadTimeOut(true) }
+
     private val open = ConcurrentHashMap.newKeySet<Socket>()
     private val closed = AtomicBoolean()
     private val quality = ConcurrentHashMap<String, IntArray>()
@@ -101,6 +109,7 @@ class Relay(
         RelayLogins.remove(port)
         runCatching { server.close() }
         open.forEach { runCatching { it.close() } }
+        probes.shutdownNow()
         pool.shutdownNow()
     }
 
@@ -315,8 +324,8 @@ class Relay(
         fun launch() {
             val attempt = Attempt(order[running.size], running.size)
             running += attempt
-            pool.execute {
-                tryOnce(attempt, targetPort, preface, results)
+            probes.execute {
+                if (!closed.get() && !attempt.cancelled.get() && elapsed() < deadlineMs) tryOnce(attempt, targetPort, preface, results)
             }
         }
         var finished = 0
@@ -450,7 +459,7 @@ class Relay(
         private const val QUALITY_WINDOW = 40
         private const val MAX_NOTES = 60
         /** Clients at a time: the player and image loading stay far below it, a flood of connections does not. */
-        private const val MAX_CLIENTS = 128
+        private const val MAX_CLIENTS = 32
         internal const val USER = "wtube"
         private const val METHOD_NONE: Byte = 0
         private const val METHOD_PASSWORD: Byte = 2

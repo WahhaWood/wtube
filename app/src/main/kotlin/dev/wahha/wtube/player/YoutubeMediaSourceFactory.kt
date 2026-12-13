@@ -37,8 +37,12 @@ import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy
 import dev.wahha.wtube.data.AppLocale
 import dev.wahha.wtube.data.ErrorLog
 import dev.wahha.wtube.data.Http
+import dev.wahha.wtube.data.Settings
 import dev.wahha.wtube.data.YouTube
 import dev.wahha.wtube.data.isLive
+import dev.wahha.wtube.data.qualityCap
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import org.schabi.newpipe.extractor.services.youtube.dashmanifestcreators.YoutubeOtfDashManifestCreator
 import org.schabi.newpipe.extractor.services.youtube.dashmanifestcreators.YoutubeProgressiveDashManifestCreator
 import org.schabi.newpipe.extractor.stream.DeliveryMethod
@@ -46,6 +50,7 @@ import org.schabi.newpipe.extractor.stream.Stream
 import org.schabi.newpipe.extractor.stream.StreamInfo
 import org.schabi.newpipe.extractor.stream.StreamType
 import java.io.IOException
+import java.util.WeakHashMap
 
 private const val TAG = "WTubeSource"
 
@@ -62,10 +67,24 @@ const val SUBTITLE_TRANSLATED = "translated"
  * every quality of one codec sits in one adaptation set: ExoPlayer then adapts to bandwidth on its own and
  * a manual quality pick is just a track override. Live streams use YouTube's HLS manifest.
  */
-class YoutubeMediaSourceFactory : MediaSource.Factory {
+class YoutubeMediaSourceFactory(private val metered: () -> Boolean = { false }) : MediaSource.Factory {
+    private val prepared = WeakHashMap<StreamInfo, DashManifest?>()
+
+    // Key by the extraction itself: a URL refresh must always build a new manifest.
+    suspend fun prepare(info: StreamInfo) = withContext(Dispatchers.Default) {
+        if (info.streamType.isLive() || info.streamType == StreamType.POST_LIVE_STREAM || info.streamType == StreamType.POST_LIVE_AUDIO_STREAM) return@withContext
+        if (synchronized(prepared) { prepared.containsKey(info) }) return@withContext
+        val manifest = buildManifest(info)
+        synchronized(prepared) { prepared[info] = manifest }
+    }
+
+    private fun buildManifest(info: StreamInfo): DashManifest? {
+        val selection = selectStreams(info.videoOnlyStreams, info.audioStreams, codecs, ::deviceDecodes, ::hasHardwareDecoder)
+        return mergedManifest(info, selection)
+    }
+
     private val youtubeDataSource = ResolvingDataSource.Factory(OkHttpDataSource.Factory(Http.calls), YoutubeRequests)
     private val plainDataSource = OkHttpDataSource.Factory(Http.calls).setUserAgent(Http.USER_AGENT)
-    private val subtitleDataSource = DataSource.Factory { SubtitleDataSource() }
     private val codecs by lazy { deviceCodecPreference() }
     private var drmProvider: DrmSessionManagerProvider? = null
     // More tries than the default 3: a retry may go to the stream's spare server, and a stall re-check of the
@@ -80,15 +99,7 @@ class YoutubeMediaSourceFactory : MediaSource.Factory {
 
     override fun getSupportedTypes() = intArrayOf(C.CONTENT_TYPE_DASH, C.CONTENT_TYPE_HLS, C.CONTENT_TYPE_OTHER)
 
-    // Runs on the player's application looper (the main thread): the time goes to the event file.
     override fun createMediaSource(mediaItem: MediaItem): MediaSource {
-        val start = System.nanoTime()
-        val source = build(mediaItem)
-        ErrorLog.note("[player] ${mediaItem.mediaId}: source built in ${(System.nanoTime() - start) / 1_000_000} ms")
-        return source
-    }
-
-    private fun build(mediaItem: MediaItem): MediaSource {
         // A downloaded file: an ordinary MP4 or M4A on disk.
         if (mediaItem.localConfiguration?.uri?.scheme == "file") {
             return ProgressiveMediaSource.Factory(FileDataSource.Factory()).configured().createMediaSource(mediaItem)
@@ -106,25 +117,20 @@ class YoutubeMediaSourceFactory : MediaSource.Factory {
         // without HLS it would fall back to the muxed 360p below.
         val postLive = info.streamType == StreamType.POST_LIVE_STREAM || info.streamType == StreamType.POST_LIVE_AUDIO_STREAM
         if ((info.streamType.isLive() || postLive) && info.hlsUrl.isNotEmpty()) {
-            if (postLive) ErrorLog.note("[player] ${info.id}: ended stream, playing its HLS")
             return HlsMediaSource.Factory(plainDataSource).configured()
                 .createMediaSource(mediaItem.buildUpon().setUri(info.hlsUrl).build())
         }
 
-        val selection = selectStreams(info.videoOnlyStreams, info.audioStreams, codecs, ::deviceDecodes, ::hasHardwareDecoder)
-        // Into the event file: "why no 4K on my phone" is answered by the decoder's own limits, and the
-        // shared logcat often keeps only the last minute.
-        val picked = VideoCodec.entries.firstOrNull { it.matches(selection.video.firstOrNull()?.codec) }
-        ErrorLog.note(
-            "[player] ${info.id}: ${describeCodecs(info.videoOnlyStreams, codecs, ::deviceDecodes)} (offered/decodable); " +
-                "picked $picked by ${picked?.let(::decoderNames)}, order ${codecs.joinToString(">")}",
-        )
-        val manifest = mergedManifest(info, selection)
+        val manifest = synchronized(prepared) {
+            if (prepared.containsKey(info)) prepared[info] else buildManifest(info)
+        }
         val main = if (manifest != null) {
             DashMediaSource.Factory(youtubeDataSource).configured().createMediaSource(manifest, mediaItem)
         } else {
             // Rare: no DASH-able streams. Fall back to the best muxed progressive stream.
-            val muxed = info.videoStreams.filter { it.isUrl }.maxByOrNull { it.height }
+            val streams = info.videoStreams.filter { it.isUrl }
+            val height = fallbackHeight(streams.map { it.height }, qualityCap(Settings.current.value, metered()))
+            val muxed = streams.firstOrNull { it.height == height }
             Log.w(TAG, "No DASH streams for ${info.id}, muxed fallback: ${muxed?.height}p")
             ErrorLog.note("[player] no DASH streams for ${info.id}, muxed fallback: ${muxed?.height}p")
             if (muxed == null) unavailable(mediaItem) else progressive(mediaItem.buildUpon().setUri(muxed.content).build())
@@ -141,6 +147,7 @@ class YoutubeMediaSourceFactory : MediaSource.Factory {
         // Machine translation targets the interface language.
         val tracks = subtitleTracks(info.subtitles, translateTo = AppLocale.language)
         if (tracks.isEmpty()) return main
+        val subtitleDataSource = DataSource.Factory { SubtitleDataSource(info.id) }
         val factory = SingleSampleMediaSource.Factory(subtitleDataSource).also { f -> errorPolicy?.let { f.setLoadErrorHandlingPolicy(it) } }
         val subtitles = tracks.map { track ->
             val config = MediaItem.SubtitleConfiguration.Builder(Uri.parse(track.url))
@@ -192,7 +199,7 @@ class YoutubeMediaSourceFactory : MediaSource.Factory {
         val video = selection.video.mapNotNull(::parse)
         val audio = selection.audio.map { track -> track.mapNotNull(::parse) }
         // Sound alone under a black screen only when there is no picture at all to fall back to.
-        if (video.isEmpty() && info.videoStreams.any { it.isUrl }) return null
+        if (needsMuxed(video.isNotEmpty(), audio.any { it.isNotEmpty() }, info.audioStreams.isNotEmpty(), info.videoStreams.any { it.isUrl })) return null
         val base = (video + audio.flatten()).firstOrNull() ?: return null
         val sets = (listOf(C.TRACK_TYPE_VIDEO to video) + audio.map { C.TRACK_TYPE_AUDIO to it })
             .filter { (_, manifests) -> manifests.isNotEmpty() }
@@ -303,3 +310,9 @@ private class NoStreamDataSource : BaseDataSource(true) {
 
     override fun close() {}
 }
+
+internal fun fallbackHeight(heights: List<Int>, cap: Int?): Int? =
+    heights.filter { it > 0 && (cap == null || it <= cap) }.maxOrNull() ?: heights.filter { it > 0 }.minOrNull() ?: heights.firstOrNull()
+
+internal fun needsMuxed(video: Boolean, audio: Boolean, offeredAudio: Boolean, muxed: Boolean) =
+    muxed && (!video || offeredAudio && !audio)

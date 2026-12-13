@@ -60,7 +60,9 @@ import dev.wahha.wtube.ui.components.Notices
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
@@ -85,6 +87,7 @@ class PlaybackService : MediaSessionService() {
     override fun attachBaseContext(base: Context) {
         super.attachBaseContext(base.createConfigurationContext(Configuration(base.resources.configuration).apply { setLocale(AppLocale) }))
     }
+    private val sources = YoutubeMediaSourceFactory { connectivity.isActiveNetworkMetered }
     private var session: MediaSession? = null
     private lateinit var exo: ExoPlayer
     private var videoDecoder: String? = null
@@ -95,7 +98,7 @@ class PlaybackService : MediaSessionService() {
     override fun onCreate() {
         super.onCreate()
         val player = ExoPlayer.Builder(this, SubtitleRenderersFactory(this))
-            .setMediaSourceFactory(YoutubeMediaSourceFactory())
+            .setMediaSourceFactory(sources)
             .setAudioAttributes(
                 AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build(),
                 /* handleAudioFocus = */ true,
@@ -204,10 +207,16 @@ class PlaybackService : MediaSessionService() {
         val player = session?.player ?: return
         // The timer's own wake-up pauses and clears the countdown.
         if (!mayPlayUpcoming(upcoming.atMs, SleepTimer.sleep.value)) return
-        val item = runCatching { mediaItem(upcoming.video.id) }.getOrNull()
+        val result = runCatching { mediaItem(upcoming.video.id) }
+        currentCoroutineContext().ensureActive()
+        if (upcoming.queued && !PlayQueue.isPending(upcoming.video)) return Autoplay.cancel()
         if (Autoplay.upcoming.value !== upcoming) return
         Autoplay.cancel()
-        if (item == null || !Autoplay.allowed || !mayPlayUpcoming(SystemClock.elapsedRealtime(), SleepTimer.sleep.value)) return
+        val item = result.getOrElse {
+            if (upcoming.queued) PlayQueue.fail(upcoming.video.id) else Notices.failed(it)
+            return
+        }
+        if (!Autoplay.allowed || !mayPlayUpcoming(SystemClock.elapsedRealtime(), SleepTimer.sleep.value)) return
         player.setMediaItem(item, resumePosition(item.mediaId))
         player.prepare()
         player.play()
@@ -221,8 +230,8 @@ class PlaybackService : MediaSessionService() {
     private fun scheduleNext(player: Player) {
         val id = player.currentMediaItem?.mediaId ?: return
         if (!Autoplay.allowed || player.repeatMode != Player.REPEAT_MODE_OFF) return
-        PlayQueue.pop()?.let {
-            Autoplay.schedule(it, 0)
+        PlayQueue.items.value.firstOrNull()?.let {
+            Autoplay.schedule(PlayQueue.select(it), 0, queued = true)
             return
         }
         if (!Settings.current.value.autoplay) return
@@ -245,11 +254,16 @@ class PlaybackService : MediaSessionService() {
         // Not through Autoplay: the current video buffering meanwhile would cancel it as a countdown. A second
         // press replaces the first; another video picked meanwhile wins over both.
         skip?.cancel()
-        val queued = PlayQueue.pop()
+        val queued = PlayQueue.items.value.firstOrNull()?.let(PlayQueue::select)
         skip = scope.launch {
             val next = queued ?: relatedNext(id, orWatched = true) ?: return@launch
-            val item = runCatching { mediaItem(next.id) }.getOrNull() ?: return@launch
-            if (player.currentMediaItem?.mediaId != id) return@launch
+            val result = runCatching { mediaItem(next.id) }
+            ensureActive()
+            if (player.currentMediaItem?.mediaId != id || queued != null && !PlayQueue.isPending(queued)) return@launch
+            val item = result.getOrElse {
+                if (queued != null) PlayQueue.fail(next.id) else Notices.failed(it)
+                return@launch
+            }
             Autoplay.cancel()
             player.setMediaItem(item, resumePosition(item.mediaId))
             player.prepare()
@@ -302,9 +316,9 @@ class PlaybackService : MediaSessionService() {
                 reopenDecoder(id)
                 return
             }
-            if (!error.isExpiredLink()) return
+            if (!error.isExpiredLink()) return PlayQueue.fail(id)
             val now = SystemClock.elapsedRealtime()
-            refreshed?.let { (lastId, at) -> if (lastId == id && now - at < REFRESH_AGAIN_MS) return }
+            refreshed?.let { (lastId, at) -> if (lastId == id && now - at < REFRESH_AGAIN_MS) return PlayQueue.fail(id) }
             refreshed = id to now
             val failedItem = player.currentMediaItem ?: return
             Log.i(TAG, "Stream links of $id expired, refreshing")
@@ -313,6 +327,8 @@ class PlaybackService : MediaSessionService() {
                 val item = try {
                     mediaItem(id)
                 } catch (e: Exception) {
+                    ensureActive()
+                    if (player.playerError === error) PlayQueue.fail(id)
                     Log.w(TAG, ErrorLog.redact("Refreshing $id failed: ${errorDetail(e)}"))
                     ErrorLog.note("[player] refreshing $id failed: ${errorDetail(e)}")
                     return@launch
@@ -324,13 +340,14 @@ class PlaybackService : MediaSessionService() {
         /** The system takes decoders back from an app in the background, and one can die with its surface: open it again, same spot. */
         private fun reopenDecoder(id: String) {
             val now = SystemClock.elapsedRealtime()
-            reopened?.let { (lastId, at) -> if (lastId == id && now - at < REFRESH_AGAIN_MS) return }
+            reopened?.let { (lastId, at) -> if (lastId == id && now - at < REFRESH_AGAIN_MS) return PlayQueue.fail(id) }
             reopened = id to now
             ErrorLog.note("[player] reopening the decoder of $id")
             player.prepare()
         }
 
         override fun onPlaybackStateChanged(playbackState: Int) {
+            if (playbackState == Player.STATE_READY) player.currentMediaItem?.mediaId?.let(PlayQueue::ready)
             watchStall(playbackState)
             if (playbackState != Player.STATE_ENDED) {
                 Autoplay.cancel()
@@ -449,9 +466,11 @@ class PlaybackService : MediaSessionService() {
         val details = try {
             YouTube.playableItem(id)
         } catch (e: Exception) {
+            currentCoroutineContext().ensureActive()
             val sound = Downloads.finished(id, audioOnly = true) ?: throw e
             return item(sound.video, Uri.fromFile(File(sound.file)))
         }
+        YouTube.cachedStreamInfo(id)?.let { sources.prepare(it) }
         return item(details, Uri.parse(watchUrl(details.id)))
     }
 

@@ -86,14 +86,36 @@ import dev.wahha.wtube.ui.icon.PlayArrow
 import dev.wahha.wtube.ui.icon.Shuffle
 import dev.wahha.wtube.ui.icon.WIcons
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import org.schabi.newpipe.extractor.Page
 
 /** A queued edit still belongs to the identity that loaded the playlist. */
 internal suspend fun Mutex.forAccount(owner: Session, edit: suspend () -> Unit) = withLock {
     if (owner !== Account.active) throw SessionExpiredException()
     edit()
+}
+
+internal val Item.playlistKey: String get() = (this as? VideoItem)?.occurrence ?: url
+
+internal suspend fun collectPlaylist(first: ItemsPage, more: suspend (Page, Int) -> ItemsPage): List<VideoItem> {
+    val items = LinkedHashMap<String, VideoItem>()
+    val visited = mutableSetOf<Pair<String?, String?>>()
+    var page = first
+    while (true) {
+        for (video in page.items.filterIsInstance<VideoItem>()) {
+            items.putIfAbsent(video.playlistKey, video)
+            if (items.size == MAX_VIDEOS) return items.values.toList()
+        }
+        val next = page.next ?: break
+        if (!visited.add(next.id to next.url) || visited.size > 50) break
+        page = more(next, items.size)
+    }
+    return items.values.toList()
 }
 
 class PlaylistViewModel(private val url: String) : ViewModel() {
@@ -103,8 +125,7 @@ class PlaylistViewModel(private val url: String) : ViewModel() {
     // Whether the playlist came as the account sees it, not from the extractor or the disk.
     private var owner by mutableStateOf<Session?>(null)
 
-    // Where each loaded video stands in a playlist the account may change, by video id: edits name places, not videos.
-    private val setVideoIds = HashMap<String, String>()
+    private var changing = false
 
     // Edits go out one by one, in the order the user made them.
     private val edits = Mutex()
@@ -112,7 +133,7 @@ class PlaylistViewModel(private val url: String) : ViewModel() {
     // The first page comes with the playlist header; later pages are fetched by cursor.
     val list = PagedList(
         viewModelScope,
-        Item::url,
+        Item::playlistKey,
         cache = { FeedCache.playlist(url) { details?.run { PlaylistHead(name, thumbnail, uploader, count) } } },
         onCached = { cached ->
             cached.playlist?.let { details = PlaylistDetails(url, it.name, it.thumbnail, it.uploader, it.count, ItemsPage(cached.items, null)) }
@@ -120,11 +141,11 @@ class PlaylistViewModel(private val url: String) : ViewModel() {
     ) { page ->
         when {
             page == null -> load().also {
+                currentCoroutineContext().ensureActive()
                 details = it
-                setVideoIds.clear()
-                setVideoIds.putAll(it.setVideoIds)
             }.firstPage
-            Feeds.isCursor(page) -> Feeds.more(page, setVideoIds)
+            Feeds.isCursor(page) && owner !== Account.active -> throw SessionExpiredException()
+            Feeds.isCursor(page) -> Feeds.more(page)
             else -> YouTube.playlistMore(url, page)
         }
     }
@@ -163,17 +184,19 @@ class PlaylistViewModel(private val url: String) : ViewModel() {
     fun remove(video: VideoItem) {
         val account = owner ?: return
         val playlist = editing
-        val place = setVideoIds[video.id]
+        val place = video.occurrence
         val action: suspend () -> Unit = when {
             playlist != null && place != null -> { { Actions.removeFromPlaylist(account, playlist, place) } }
             liked && canRemove -> { { Actions.rate(video.id, LikeStatus.INDIFFERENT, account) } }
             else -> return
         }
-        val at = list.items.indexOfFirst { it.url == video.url }
-        list.change { items -> items.filterNot { it.url == video.url } }
+        if (changing || partial != null) return
+        changing = true
+        val at = list.items.indexOfFirst { it.playlistKey == video.playlistKey }
+        list.change { items -> items.filterNot { it.playlistKey == video.playlistKey } }
         launchAction(R.string.playlist_removed, onFailure = {
-            list.change { items -> if (items.any { it.url == video.url }) items else items.toMutableList().apply { add(at.coerceIn(0, size), video) } }
-        }) { edits.forAccount(account) { action() } }
+            list.change { items -> if (items.any { it.playlistKey == video.playlistKey }) items else items.toMutableList().apply { add(at.coerceIn(0, size), video) } }
+        }) { try { edits.forAccount(account) { action() } } finally { changing = false } }
     }
 
     /** Puts [moved] right above [before] (null: below the last loaded video); it goes back if YouTube refuses. */
@@ -181,18 +204,20 @@ class PlaylistViewModel(private val url: String) : ViewModel() {
         val account = owner ?: return
         val playlist = editing?.takeIf { it.canReorder } ?: return
         val video = moved as? VideoItem ?: return
-        val place = setVideoIds[video.id] ?: return
+        val place = video.occurrence ?: return
         val old = list.items
-        val wasBefore = old.getOrNull(old.indexOfFirst { it.url == moved.url } + 1)
-        val order = old.movedBefore(Item::url, moved.url, before?.url)
+        val wasBefore = old.getOrNull(old.indexOfFirst { it.playlistKey == moved.playlistKey } + 1)
+        val order = old.movedBefore(Item::playlistKey, moved.playlistKey, before?.playlistKey)
         // The end of what is loaded is not the end of a playlist with pages still unread: the place above is named instead.
-        val above = order.getOrNull(order.indexOfFirst { it.url == moved.url } - 1) as? VideoItem
-        val successor = (before as? VideoItem)?.let { setVideoIds[it.id] ?: return }
-        val predecessor = if (successor == null) above?.let { setVideoIds[it.id] ?: return } else null
+        val above = order.getOrNull(order.indexOfFirst { it.playlistKey == moved.playlistKey } - 1) as? VideoItem
+        val successor = (before as? VideoItem)?.let { it.occurrence ?: return }
+        val predecessor = if (successor == null) above?.let { it.occurrence ?: return } else null
         if (successor == null && predecessor == null) return
-        list.change { it.movedBefore(Item::url, moved.url, before?.url) }
-        launchAction(onFailure = { list.change { it.movedBefore(Item::url, moved.url, wasBefore?.url) } }) {
-            edits.forAccount(account) { Actions.moveInPlaylist(account, playlist, place, successor, predecessor) }
+        if (changing || partial != null) return
+        changing = true
+        list.change { it.movedBefore(Item::playlistKey, moved.playlistKey, before?.playlistKey) }
+        launchAction(onFailure = { list.change { it.movedBefore(Item::playlistKey, moved.playlistKey, wasBefore?.playlistKey) } }) {
+            try { edits.forAccount(account) { Actions.moveInPlaylist(account, playlist, place, successor, predecessor) } } finally { changing = false }
         }
     }
 
@@ -225,22 +250,38 @@ class PlaylistViewModel(private val url: String) : ViewModel() {
     }
 
     private fun PlaylistDetails.copyNamed(name: String) =
-        PlaylistDetails(url, name, thumbnail, uploader, count, firstPage, editing, setVideoIds)
+        PlaylistDetails(url, name, thumbnail, uploader, count, firstPage, editing)
 
     /** Every video of the playlist, all pages of it (up to [MAX_VIDEOS]), not only the ones scrolled to. */
-    private suspend fun allVideos(): List<VideoItem> {
-        val first = details?.firstPage ?: return emptyList()
-        val items = first.items.toMutableList()
-        var next = first.next
-        while (next != null && items.size < MAX_VIDEOS) {
-            val page = if (Feeds.isCursor(next)) Feeds.more(next) else YouTube.playlistMore(url, next)
-            items += page.items
-            next = page.next
+    class Partial(val count: Int, val choice: CompletableDeferred<Boolean?>)
+    var partial by mutableStateOf<Partial?>(null)
+        private set
+
+    private suspend fun allVideos(): List<VideoItem> = edits.withLock {
+        val account = owner
+        suspend fun more(cursor: Page, count: Int): ItemsPage {
+            while (true) {
+                try {
+                    if (account != null && account !== Account.active) throw SessionExpiredException()
+                    return if (Feeds.isCursor(cursor)) Feeds.more(cursor) else YouTube.playlistMore(url, cursor)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: SessionExpiredException) {
+                    throw e
+                } catch (e: Exception) {
+                    Notices.failed(e)
+                    val answer = CompletableDeferred<Boolean?>()
+                    partial = Partial(count, answer)
+                    val retry = try { answer.await() } finally { partial = null }
+                    if (retry == null) throw CancellationException()
+                    if (!retry) return ItemsPage(emptyList(), null)
+                }
+            }
         }
-        return items.filterIsInstance<VideoItem>()
+        collectPlaylist(ItemsPage(list.items, list.next)) { cursor, size -> more(cursor, size) }
+            .also { if (account != null && account !== Account.active) throw SessionExpiredException() }
     }
 
-    /** Queues every video of the playlist for download. */
     fun download(audioOnly: Boolean, quality: Int) {
         viewModelScope.launch {
             try {
@@ -260,13 +301,14 @@ class PlaylistViewModel(private val url: String) : ViewModel() {
         viewModelScope.launch {
             try {
                 val all = allVideos()
-                val videos = all.filterNot { it.membersOnly }.let { if (shuffle) it.shuffled() else it }
+                val videos = all.filterNot { it.membersOnly }.distinctBy { it.id }.let { if (shuffle) it.shuffled() else it }
                 val first = videos.firstOrNull()
                 if (first == null) {
                     if (all.isNotEmpty()) Notices.show(R.string.members_only_playlist)
                     return@launch
                 }
                 PlayQueue.replace(videos.drop(1))
+                Notices.show(R.string.playlist_play_count, videos.size.toString())
                 open(first.id)
             } catch (e: CancellationException) {
                 throw e
@@ -283,6 +325,14 @@ private const val MAX_VIDEOS = 500
 @Composable
 fun PlaylistScreen(url: String) {
     val vm: PlaylistViewModel = viewModel(key = url) { PlaylistViewModel(url) }
+    vm.partial?.let { pending ->
+        AlertDialog(
+            onDismissRequest = { pending.choice.complete(null) },
+            text = { Text(stringResource(R.string.playlist_partial, pending.count)) },
+            confirmButton = { TextButton(onClick = { pending.choice.complete(true) }) { Text(stringResource(R.string.retry)) } },
+            dismissButton = { TextButton(onClick = { pending.choice.complete(false) }) { Text(stringResource(R.string.playlist_use_loaded)) } },
+        )
+    }
     val list = vm.list
     val details = vm.details
     val listState = rememberLazyListState()
@@ -292,7 +342,7 @@ fun PlaylistScreen(url: String) {
     if (downloading) PlaylistDownloadSheet(onPick = vm::download, onDismiss = { downloading = false })
     val editing = vm.editing
     val canRemove = vm.canRemove
-    val reorder = rememberListReorder(listState, list.items, Item::url, vm::move)
+    val reorder = rememberListReorder(listState, list.items, Item::playlistKey, vm::move)
     val removeLabel = if (YouTube.playlistIdOf(url) == Feeds.LIKED) R.string.playlist_remove_liked else R.string.playlist_remove
     LoadMoreEffect(listState) { list.loadMore() }
     FreshAtTopEffect(list, listState)
@@ -325,13 +375,13 @@ fun PlaylistScreen(url: String) {
                 }
                 staleStrip(list)
                 val canReorder = editing?.canReorder == true && list.items.size > 1
-                items(reorder.rows, key = { it.url }) { item ->
+                items(reorder.rows, key = { it.playlistKey }) { item ->
                     if (item is VideoItem && canRemove) {
                         VideoRow(
                             item,
-                            modifier = if (canReorder) reorder.row(this, item.url) else Modifier,
-                            handle = if (canReorder) reorder.handle(item.url) else null,
-                            dragging = reorder.isDragged(item.url),
+                            modifier = if (canReorder) reorder.row(this, item.playlistKey) else Modifier,
+                            handle = if (canReorder) reorder.handle(item.playlistKey) else null,
+                            dragging = reorder.isDragged(item.playlistKey),
                             removeLabel = removeLabel,
                             onRemove = { vm.remove(item) },
                         ) { nav.openVideo(item.id, it) }
@@ -339,7 +389,7 @@ fun PlaylistScreen(url: String) {
                         ItemView(item, compact = true)
                     }
                 }
-                item(key = "footer") { ListFooter(list.loading, list.pageError, list::retry) }
+                item(key = "footer") { ListFooter(list.loading, list.pageError, list::retry, list.needsMore) }
             }
         }
         BackButton(Modifier.statusBarsPadding().padding(8.dp))

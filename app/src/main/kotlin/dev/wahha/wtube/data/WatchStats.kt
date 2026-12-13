@@ -28,11 +28,14 @@ data class StatsEntry(
  * history is off.
  */
 object WatchStats {
+    internal const val MAX_SECONDS = 48 * 3600L
     private const val KEEP_DAYS = 400L
     private val state = MutableStateFlow<List<StatsEntry>>(emptyList())
     private val disk = JsonFile("WatchStats", ListSerializer(StatsEntry.serializer())) { state.value }
 
     val entries: StateFlow<List<StatsEntry>> = state.asStateFlow()
+
+    internal suspend fun awaitLoaded() = disk.awaitLoaded()
 
     fun init(context: Context) {
         disk.load(File(context.filesDir, "stats.json")) { fromFile ->
@@ -47,10 +50,7 @@ object WatchStats {
         disk.save()
     }
 
-    fun clear() {
-        state.value = emptyList()
-        disk.save()
-    }
+    fun clear() = disk.overwrite { state.value = emptyList() }
 
     /** The whole stats at once (a restored backup). */
     suspend fun replace(entries: List<StatsEntry>) = disk.replace(merge(emptyList(), entries)) { state.value = it }
@@ -59,15 +59,15 @@ object WatchStats {
         Instant.ofEpochMilli(millis).atZone(zone).toLocalDate().toEpochDay()
 
     /** Adds [extra] to [base]: the same video on the same day sums up; days older than [KEEP_DAYS] are dropped. */
-    internal fun merge(base: List<StatsEntry>, extra: List<StatsEntry>): List<StatsEntry> {
+    internal fun merge(base: List<StatsEntry>, extra: List<StatsEntry>, today: Long = dayOf(System.currentTimeMillis())): List<StatsEntry> {
         val sums = LinkedHashMap<Pair<Long, String>, StatsEntry>()
         for (entry in base + extra) {
+            if (entry.day !in (today - KEEP_DAYS + 1)..(today + 1) || entry.seconds !in 1..MAX_SECONDS) continue
             val key = entry.day to entry.videoId
             val before = sums[key]
-            sums[key] = if (before == null) entry else entry.copy(seconds = before.seconds + entry.seconds)
+            sums[key] = if (before == null) entry else entry.copy(seconds = (before.seconds + entry.seconds).coerceAtMost(MAX_SECONDS))
         }
-        val newest = sums.values.maxOfOrNull { it.day } ?: return emptyList()
-        return sums.values.filter { it.day > newest - KEEP_DAYS }
+        return sums.values.toList()
     }
 }
 

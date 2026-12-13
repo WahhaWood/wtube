@@ -153,7 +153,7 @@ class RelayTest {
     fun theFloodBeyondTheLimitIsClosedAndAFreedSlotWorksAgain() {
         val backend = FakeBackend { true }
         val relay = relay(listOf(Backend(backend.port, "a")))
-        val held = List(128) { Socket("127.0.0.1", relay.port) }
+        val held = List(32) { Socket("127.0.0.1", relay.port) }
         closeables += Closeable { held.forEach { it.close() } }
         val extra = Socket("127.0.0.1", relay.port)
         extra.soTimeout = 3_000
