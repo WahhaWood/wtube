@@ -3,6 +3,7 @@ package dev.wahha.wtube.data
 import android.content.Context
 import androidx.datastore.core.DataStore
 import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
+import androidx.datastore.preferences.SharedPreferencesMigration
 import androidx.datastore.preferences.core.MutablePreferences
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
@@ -174,7 +175,13 @@ object Settings {
     /** The player's speed range; anything else (a 0 from a hand-edited backup) would crash ExoPlayer on every start. */
     val SpeedRange = 0.25f..3f
 
-    private val Context.dataStore by preferencesDataStore("settings", corruptionHandler = ReplaceFileCorruptionHandler { emptyPreferences() })
+    private val Context.dataStore by preferencesDataStore(
+        "settings",
+        corruptionHandler = ReplaceFileCorruptionHandler { emptyPreferences() },
+        produceMigrations = { listOf(SharedPreferencesMigration(it, "updates")) },
+    )
+
+    internal fun preferences(context: Context) = context.applicationContext.dataStore
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val state = MutableStateFlow(AppSettings())
     private var store: DataStore<Preferences>? = null

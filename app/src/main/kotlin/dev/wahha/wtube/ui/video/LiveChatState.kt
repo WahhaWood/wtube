@@ -124,8 +124,9 @@ class ChatState(private val source: ChatSource) {
     }
 
     private suspend fun followReplay(start: String, position: () -> Long) {
-        // Every message fetched around the position, ordered by place in the video; shown up to the position.
-        val buffer = ArrayList<ChatMessage>()
+        val buffer = ArrayList<ChatAction>()
+        var applied = 0
+        var initialPin: ChatMessage? = null
         var from = 0L
         var until = -1L
         var next: String? = null
@@ -134,23 +135,29 @@ class ChatState(private val source: ChatSource) {
         var failures = 0
 
         suspend fun load(token: String, at: Long, reset: Boolean) {
-            val page = LiveChat.page(token, replay = true, offsetMs = at)
             if (reset) {
                 buffer.clear()
-                from = at
-            }
-            if (first) {
+                messages.clear()
+                initialPin = null
                 pinned = null
+                ended = false
+                applied = 0
+                until = -1L
+            }
+            val page = LiveChat.page(token, replay = true, offsetMs = at)
+            if (reset) from = at
+            if (first) {
                 if (page.modes.isNotEmpty() && this.token == null) modes = page.modes
                 first = false
             }
-            val known = buffer.mapTo(HashSet()) { it.id }
-            for (action in page.actions) when (action) {
-                is ChatAction.Add -> if (known.add(action.message.id)) buffer += action.message
-                is ChatAction.Pin -> pinned = action.message
-                ChatAction.Unpin -> pinned = null
-                else -> {}
+            val known = buffer.toHashSet()
+            val fresh = page.actions.filter { known.add(it) }
+            if (fresh.any { it.offsetMs < (buffer.lastOrNull()?.offsetMs ?: -1L) }) {
+                applied = 0
+                messages.clear()
+                pinned = initialPin
             }
+            buffer.addAll(fresh)
             buffer.sortBy { it.offsetMs }
             next = page.continuation
             seek = page.seekToken ?: seek
@@ -178,21 +185,44 @@ class ChatState(private val source: ChatSource) {
                 failures++
                 continue
             }
-            if (buffer.size > MAX_BUFFER) {
-                buffer.subList(0, buffer.size - MAX_BUFFER).clear()
+            applied = replayUntil(buffer, applied, at, initialPin)
+            val drop = minOf(buffer.size - MAX_BUFFER, applied - MAX_MESSAGES)
+            if (drop > 0) {
+                for (i in 0 until drop) {
+                    initialPin = pinAfter(initialPin, buffer[i])
+                }
+                buffer.subList(0, drop).clear()
+                applied -= drop
                 from = buffer.first().offsetMs
             }
-            val shown = buffer.count { it.offsetMs <= at }.let { end -> buffer.subList((end - MAX_MESSAGES).coerceAtLeast(0), end) }
-            if (shown.size != messages.size || shown.lastOrNull()?.id != messages.lastOrNull()?.id) {
-                messages.clear()
-                messages.addAll(shown)
-            }
-            if (next == null && at > until) ended = true
+            ended = next == null && at > until
             delay(REPLAY_TICK_MS)
         }
     }
 
+    /** Advance in place on normal ticks. A backwards seek rebuilds the visible state before moderation. */
+    internal fun replayUntil(buffer: List<ChatAction>, applied: Int, at: Long, initialPin: ChatMessage? = null): Int {
+        var index = applied
+        if (index > 0 && buffer[index - 1].offsetMs > at) {
+            messages.clear()
+            pinned = initialPin
+            index = 0
+        }
+        while (index < buffer.size && buffer[index].offsetMs <= at) apply(buffer[index++])
+        return index
+    }
+
+    private fun pinAfter(pin: ChatMessage?, action: ChatAction): ChatMessage? = when (action) {
+        is ChatAction.Pin -> action.message
+        is ChatAction.Unpin -> null
+        is ChatAction.Replace -> if (pin?.id == action.id) action.message else pin
+        is ChatAction.Remove -> pin?.takeUnless { it.id == action.id }
+        is ChatAction.RemoveAuthor -> pin?.takeUnless { it.authorId == action.channelId }
+        is ChatAction.Add -> pin
+    }
+
     private fun apply(action: ChatAction) {
+        pinned = pinAfter(pinned, action)
         when (action) {
             is ChatAction.Add -> if (messages.none { it.id == action.message.id }) add(action.message)
             is ChatAction.Replace -> {
@@ -201,8 +231,7 @@ class ChatState(private val source: ChatSource) {
             }
             is ChatAction.Remove -> messages.removeAll { it.id == action.id }
             is ChatAction.RemoveAuthor -> messages.removeAll { it.authorId == action.channelId }
-            is ChatAction.Pin -> pinned = action.message
-            ChatAction.Unpin -> pinned = null
+            is ChatAction.Pin, is ChatAction.Unpin -> Unit
         }
     }
 

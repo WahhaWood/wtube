@@ -19,7 +19,7 @@ class NewPipeDownloader(private val client: () -> OkHttpClient) : Downloader() {
         val translated = language != "en" && text != null && EXTRACTOR_HL in text &&
             "/youtubei/v1/" in request.url() && "/youtubei/v1/player" !in request.url()
         val builder = okhttp3.Request.Builder()
-            .method(request.httpMethod(), if (translated) text!!.replace(EXTRACTOR_HL, "\"hl\":\"$language\"").toRequestBody() else body?.toRequestBody())
+            .method(request.httpMethod(), if (translated) text.replace(EXTRACTOR_HL, "\"hl\":\"$language\"").toRequestBody() else body?.toRequestBody())
             .url(request.url())
             .addHeader("User-Agent", Http.USER_AGENT)
         for ((name, values) in request.headers()) {

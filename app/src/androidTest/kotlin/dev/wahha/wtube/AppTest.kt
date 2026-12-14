@@ -13,7 +13,7 @@ import androidx.compose.ui.test.doubleClick
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
-import androidx.compose.ui.test.junit4.createEmptyComposeRule
+import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -27,16 +27,21 @@ import androidx.compose.ui.test.swipe
 import androidx.compose.ui.test.swipeDown
 import androidx.compose.ui.test.swipeLeft
 import androidx.compose.ui.test.swipeUp
+import androidx.lifecycle.Lifecycle
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import dev.wahha.wtube.data.AppLanguage
+import dev.wahha.wtube.data.Backup
 import dev.wahha.wtube.data.History
 import dev.wahha.wtube.data.Settings
 import dev.wahha.wtube.data.VideoItem
+import dev.wahha.wtube.player.Autoplay
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.withTimeout
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -51,17 +56,18 @@ import org.junit.runner.RunWith
  * End-to-end checks on a device or emulator with network: real YouTube data through the whole app.
  * Run with `./gradlew connectedDebugAndroidTest`.
  */
-@OptIn(ExperimentalTestApi::class)
+@OptIn(ExperimentalTestApi::class, ExperimentalCoroutinesApi::class)
 @RunWith(AndroidJUnit4::class)
 class AppTest {
     @get:Rule
-    val compose = createEmptyComposeRule()
+    val compose = createEmptyComposeRule(effectContext = UnconfinedTestDispatcher())
 
     private var scenario: ActivityScenario<MainActivity>? = null
 
     private fun launch(intent: Intent? = null) {
         val context = ApplicationProvider.getApplicationContext<android.content.Context>()
         scenario = ActivityScenario.launch(intent ?: Intent(context, MainActivity::class.java))
+        compose.waitForIdle()
     }
 
     /** The tests look for Russian texts: the phone's own language must not switch the interface. */
@@ -75,6 +81,56 @@ class AppTest {
     @After
     fun tearDown() {
         scenario?.close()
+        compose.waitForIdle()
+    }
+
+    @Test
+    fun languageChangeRecreatesTheScreenAndUpdatesSystemSettings() {
+        launch()
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        try {
+            Settings.set(Settings.AppLanguageChoice, "en")
+            compose.waitUntilAtLeastOneExists(hasText("Library"), UI_TIMEOUT)
+            if (android.os.Build.VERSION.SDK_INT >= 33) assertEquals("en", AppLanguage.fromSystemSettings(context))
+        } finally {
+            Settings.set(Settings.AppLanguageChoice, "ru")
+            compose.waitUntilAtLeastOneExists(hasText("Библиотека"), UI_TIMEOUT)
+        }
+    }
+
+    @Test
+    fun legacyImportPreservesOmittedSections() = runBlocking {
+        val original = Backup.parse(Backup.export())
+        try {
+            val legacy = Backup.parse("""{"settings":{"speed":1.25},"history":[]}""")
+            Backup.restore(legacy)
+            val restored = Backup.parse(Backup.export())
+            assertEquals(1.25f, restored.settings.speed)
+            assertEquals(original.stats, restored.stats)
+            assertEquals(original.searches, restored.searches)
+            assertEquals(original.settings.reportWatching, restored.settings.reportWatching)
+        } finally {
+            Backup.restore(original)
+        }
+    }
+
+    @Test
+    fun leavingWithBackgroundPlaybackDisabledCancelsCountdown() {
+        launch()
+        val previous = Settings.current.value.backgroundPlayback
+        try {
+            Settings.set(Settings.BackgroundPlayback, false)
+            compose.waitUntil(UI_TIMEOUT) { !Settings.current.value.backgroundPlayback }
+            val video = VideoItem("next", "Next", null, null, null, null, 60, 1, null, false)
+            val activity = checkNotNull(scenario)
+            activity.onActivity { Autoplay.schedule(video, 60_000) }
+            assertEquals(video, Autoplay.upcoming.value?.video)
+            activity.moveToState(Lifecycle.State.CREATED)
+            assertEquals(null, Autoplay.upcoming.value)
+        } finally {
+            Autoplay.cancel()
+            Settings.set(Settings.BackgroundPlayback, previous)
+        }
     }
 
     @Test

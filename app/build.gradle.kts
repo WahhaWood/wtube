@@ -37,6 +37,8 @@ android {
         }
     }
 
+    bundle.language.enableSplit = false
+
     buildTypes {
         debug {
             applicationIdSuffix = ".debug"
@@ -80,9 +82,9 @@ android {
     }
 
     // The license texts live in docs/licenses; the app shows them under Settings > About.
-    sourceSets["main"].assets.srcDir("../docs/licenses")
+    sourceSets["main"].assets.directories += "../docs/licenses"
     // The bypass presets (dpi/strategies.json): bundled, and fetched from the repository when newer.
-    sourceSets["main"].assets.srcDir("../dpi")
+    sourceSets["main"].assets.directories += "../dpi"
 
     externalNativeBuild {
         cmake {
@@ -154,6 +156,7 @@ dependencies {
 
     androidTestImplementation(platform(libs.compose.bom))
     androidTestImplementation(libs.compose.ui.test.junit4)
+    androidTestImplementation(libs.kotlinx.coroutines.test)
     androidTestImplementation(libs.androidx.test.ext.junit)
     androidTestImplementation(libs.androidx.test.runner)
     androidTestImplementation(libs.androidx.test.espresso)

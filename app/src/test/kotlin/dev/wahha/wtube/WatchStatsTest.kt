@@ -6,6 +6,7 @@ import dev.wahha.wtube.data.StatsRange
 import dev.wahha.wtube.data.WatchStats
 import dev.wahha.wtube.data.formatWatchTime
 import dev.wahha.wtube.data.summarize
+import dev.wahha.wtube.player.isFinished
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -23,6 +24,27 @@ class WatchStatsTest {
         val merged = WatchStats.merge(listOf(entry(today, "a", 60)), listOf(entry(today, "a", 30), entry(today - 1, "a", 5)))
         assertEquals(2, merged.size)
         assertEquals(90, merged.first { it.day == today }.seconds)
+    }
+
+    @Test
+    fun ticksKeepFractionsAcrossPausesAndSplitAtLocalMidnight() {
+        val zone = ZoneId.of("Europe/Berlin")
+        val end = java.time.Instant.parse("2026-03-29T22:00:00.600Z").toEpochMilli()
+        val day = WatchStats.dayOf(end, zone)
+        val rows = WatchStats.split(entry(day, "v", 0), end, 1850, zone)
+        assertEquals(listOf(day - 1, day), rows.map { it.day })
+        assertEquals(listOf(250, 600), rows.map { it.remainderMs })
+        val extra = rows.last()
+        val appended = WatchStats.append(rows, extra, day)
+        assertEquals(WatchStats.merge(rows, listOf(extra), day), appended)
+        assertEquals(1L, appended.last().seconds)
+        assertEquals(200, appended.last().remainderMs)
+        val short = WatchStats.split(entry(day, "v", 0), end, 1200, zone)
+        assertEquals(1L, summarize(short, day, StatsRange.WEEK).totalSeconds)
+        assertTrue(!isFinished(0, 5_000))
+        assertTrue(!isFinished(4_000, 5_000))
+        assertTrue(isFinished(4_500, 5_000))
+        assertTrue(!isFinished(170_000, 200_000))
     }
 
     @Test

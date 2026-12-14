@@ -3,12 +3,19 @@ package dev.wahha.wtube.data
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.longPreferencesKey
+import androidx.datastore.preferences.core.stringPreferencesKey
 import com.grack.nanojson.JsonObject
 import com.grack.nanojson.JsonParser
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.Request
@@ -27,19 +34,23 @@ object Updates {
     /** The newer release to offer; "later" hides it until the next launch, never for good. */
     val available: StateFlow<Release?> = state.asStateFlow()
 
-    private fun prefs(context: Context) = context.applicationContext.getSharedPreferences("updates", Context.MODE_PRIVATE)
+    // Keep the migrated keys separate from AppSettings and its exported backup.
+    private val attempted = longPreferencesKey("updateAttempt")
+    private val checked = longPreferencesKey("checked")
+    private val version = stringPreferencesKey("version")
+    private val url = stringPreferencesKey("url")
+    private val notes = stringPreferencesKey("notes")
 
-    /** Offers the release found earlier right away (no network), so the notice shows on every launch until the app is updated. */
-    fun restore(context: Context, installed: String) {
-        val prefs = prefs(context)
-        val version = prefs.getString("version", null) ?: return
-        if (!isNewer(version, installed)) {
-            prefs.edit().remove("version").remove("url").remove("notes").apply()
+    /** Offers the release found earlier right away (no network). */
+    suspend fun restore(context: Context, installed: String) {
+        val prefs = try {
+            Settings.preferences(context).data.first()
+        } catch (_: IOException) {
             return
         }
-        val url = prefs.getString("url", "").orEmpty()
-        if (!isOwnLink(url)) return
-        state.value = Release(version, url, prefs.getString("notes", "").orEmpty())
+        val found = prefs[version] ?: return
+        val link = prefs[url] ?: return
+        if (isNewer(found, installed) && isOwnLink(link)) state.value = Release(found, link, prefs[notes].orEmpty())
     }
 
     /** Opens the release in the browser; a missing browser is no crash. */
@@ -61,26 +72,42 @@ object Updates {
      * Asks GitHub at most once an hour unless [force]. Returns the newer release found, or null; network errors count as none.
      * A found release is remembered and offered by [restore] on later launches.
      */
-    suspend fun check(context: Context, installed: String, force: Boolean = false): Release? {
-        val prefs = prefs(context)
-        val now = System.currentTimeMillis()
-        if (!force && now - prefs.getLong("checked", 0) < EVERY_MS) return null
-        val release = try {
-            latest()
+    suspend fun check(context: Context, installed: String, force: Boolean = false): Release? =
+        check(Settings.preferences(context), installed, force, System.currentTimeMillis()) { latest() }
+
+    internal suspend fun check(store: DataStore<Preferences>, installed: String, force: Boolean, now: Long, fetch: suspend () -> Release?): Release? {
+        try {
+            var allowed = false
+            store.edit { prefs ->
+                val last = prefs[attempted] ?: prefs[checked]
+                if (force || last == null || now - last !in 0 until EVERY_MS) {
+                    prefs[attempted] = now
+                    allowed = true
+                }
+            }
+            if (!allowed) return null
+            val release = fetch()?.takeIf { isNewer(it.version, installed) }
+            store.edit { prefs ->
+                prefs[checked] = now
+                if (release == null) {
+                    prefs.remove(version)
+                    prefs.remove(url)
+                    prefs.remove(notes)
+                } else {
+                    prefs[version] = release.version
+                    prefs[url] = release.url
+                    prefs[notes] = release.notes
+                }
+            }
+            state.value = release
+            return release
+        } catch (e: CancellationException) {
+            throw e
         } catch (_: IOException) {
             return null
         } catch (_: RuntimeException) {
             return null
         }
-        prefs.edit().putLong("checked", now).apply()
-        if (release == null || !isNewer(release.version, installed)) {
-            prefs.edit().remove("version").remove("url").remove("notes").apply()
-            state.value = null
-            return null
-        }
-        prefs.edit().putString("version", release.version).putString("url", release.url).putString("notes", release.notes).apply()
-        state.value = release
-        return release
     }
 
     /** Hides the offer until the next launch. */

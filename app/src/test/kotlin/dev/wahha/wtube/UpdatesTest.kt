@@ -1,14 +1,40 @@
 package dev.wahha.wtube
 
+import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import com.grack.nanojson.JsonParser
 import dev.wahha.wtube.data.Updates
+import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import java.net.SocketTimeoutException
 
 class UpdatesTest {
+    @get:Rule val folder = TemporaryFolder()
+
+    @Test
+    fun timeoutCountsAsAttemptButManualCheckStillRuns() = runTest {
+        val store = PreferenceDataStoreFactory.create(scope = backgroundScope) { folder.root.resolve("settings.preferences_pb") }
+        var requests = 0
+        suspend fun launch(now: Long, force: Boolean = false) {
+            Updates.check(store, "1", force, now) {
+                requests++
+                throw SocketTimeoutException()
+            }
+        }
+        launch(1000)
+        launch(1001)
+        assertEquals(1, requests)
+        launch(1002, force = true)
+        assertEquals(2, requests)
+        launch(3_601_002)
+        assertEquals(3, requests)
+    }
+
     @Test
     fun versionsCompareNumerically() {
         assertTrue(Updates.isNewer("0.10.0", "0.9.2"))

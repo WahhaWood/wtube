@@ -9,6 +9,7 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.builtins.ListSerializer
 import java.io.File
 import java.time.Instant
+import java.time.LocalDate
 import java.time.ZoneId
 
 /** Time spent playing one video on one local calendar day ([day] is the epoch day). */
@@ -20,7 +21,19 @@ data class StatsEntry(
     val channel: String? = null,
     val channelUrl: String? = null,
     val seconds: Long,
-)
+    val remainderMs: Int = 0,
+) {
+    internal val millis get() = seconds * 1000 + remainderMs
+
+    internal fun validTime() = seconds in 0..WatchStats.MAX_SECONDS && remainderMs in 0..999 &&
+        millis in 1..WatchStats.MAX_SECONDS * 1000
+
+    internal fun plusTime(before: StatsEntry?): StatsEntry {
+        if (before == null) return this
+        val total = (millis + before.millis).coerceAtMost(WatchStats.MAX_SECONDS * 1000)
+        return copy(seconds = total / 1000, remainderMs = (total % 1000).toInt())
+    }
+}
 
 /**
  * How long videos were actually played, per day and video, on this phone. History keeps one row per video, so
@@ -44,9 +57,10 @@ object WatchStats {
         }
     }
 
-    fun add(entry: StatsEntry) {
-        if (entry.seconds <= 0) return
-        state.update { merge(it, listOf(entry)) }
+    internal fun add(entries: List<StatsEntry>) {
+        if (entries.isEmpty()) return
+        val today = dayOf(System.currentTimeMillis())
+        state.update { rows -> entries.fold(rows) { base, entry -> append(base, entry, today) } }
         disk.save()
     }
 
@@ -58,14 +72,45 @@ object WatchStats {
     fun dayOf(millis: Long, zone: ZoneId = ZoneId.systemDefault()): Long =
         Instant.ofEpochMilli(millis).atZone(zone).toLocalDate().toEpochDay()
 
+    /** The loaded rows are already unique. A playback tick only changes one of them. */
+    internal fun append(base: List<StatsEntry>, entry: StatsEntry, today: Long): List<StatsEntry> {
+        val days = (today - KEEP_DAYS + 1)..(today + 1)
+        if (entry.day !in days || !entry.validTime()) return base
+        val rows = ArrayList<StatsEntry>(base.size + 1)
+        var found = false
+        for (row in base) {
+            if (row.day !in days) continue
+            if (row.day == entry.day && row.videoId == entry.videoId) {
+                rows.add(entry.plusTime(row))
+                found = true
+            } else {
+                rows.add(row)
+            }
+        }
+        if (!found) rows.add(entry)
+        return rows
+    }
+
+    /** Split elapsed playback at local midnight, including days with a daylight saving change. */
+    internal fun split(entry: StatsEntry, endMs: Long, elapsedMs: Long, zone: ZoneId = ZoneId.systemDefault()): List<StatsEntry> = buildList {
+        var start = endMs - elapsedMs.coerceIn(0, MAX_SECONDS * 1000)
+        while (start < endMs) {
+            val day = dayOf(start, zone)
+            val midnight = LocalDate.ofEpochDay(day + 1).atStartOfDay(zone).toInstant().toEpochMilli()
+            val until = minOf(endMs, midnight)
+            val ms = until - start
+            add(entry.copy(day = day, seconds = ms / 1000, remainderMs = (ms % 1000).toInt()))
+            start = until
+        }
+    }
+
     /** Adds [extra] to [base]: the same video on the same day sums up; days older than [KEEP_DAYS] are dropped. */
     internal fun merge(base: List<StatsEntry>, extra: List<StatsEntry>, today: Long = dayOf(System.currentTimeMillis())): List<StatsEntry> {
         val sums = LinkedHashMap<Pair<Long, String>, StatsEntry>()
         for (entry in base + extra) {
-            if (entry.day !in (today - KEEP_DAYS + 1)..(today + 1) || entry.seconds !in 1..MAX_SECONDS) continue
+            if (entry.day !in (today - KEEP_DAYS + 1)..(today + 1) || !entry.validTime()) continue
             val key = entry.day to entry.videoId
-            val before = sums[key]
-            sums[key] = if (before == null) entry else entry.copy(seconds = (before.seconds + entry.seconds).coerceAtMost(MAX_SECONDS))
+            sums[key] = entry.plusTime(sums[key])
         }
         return sums.values.toList()
     }
@@ -101,16 +146,16 @@ fun summarize(entries: List<StatsEntry>, today: Long, range: StatsRange, top: In
     val chart = LongArray(range.chartBuckets)
     for (entry in entries) {
         if (entry.day < bucketsFrom || entry.day > today) continue
-        chart[((entry.day - bucketsFrom) / range.bucketDays).toInt()] += entry.seconds
+        chart[((entry.day - bucketsFrom) / range.bucketDays).toInt()] += entry.millis
     }
     val channels = inRange
         .filter { !it.channel.isNullOrBlank() }
         .groupBy { it.channelUrl ?: it.channel }
-        .map { (_, list) -> ChannelStat(list.first().channel.orEmpty(), list.first().channelUrl, list.sumOf { it.seconds }) }
+        .map { (_, list) -> ChannelStat(list.first().channel.orEmpty(), list.first().channelUrl, list.sumOf { it.millis } / 1000) }
         .sortedByDescending { it.seconds }
     val videos = inRange
         .groupBy { it.videoId }
-        .map { (id, list) -> VideoStat(id, list.first().title, list.first().channel, list.sumOf { it.seconds }) }
+        .map { (id, list) -> VideoStat(id, list.first().title, list.first().channel, list.sumOf { it.millis } / 1000) }
         .sortedByDescending { it.seconds }
     val activeDays = entries.map { it.day }.toSet()
     var streak = 0
@@ -120,11 +165,11 @@ fun summarize(entries: List<StatsEntry>, today: Long, range: StatsRange, top: In
         day--
     }
     return StatsSummary(
-        totalSeconds = inRange.sumOf { it.seconds },
+        totalSeconds = inRange.sumOf { it.millis } / 1000,
         videos = videos.size,
         activeDays = inRange.map { it.day }.toSet().size,
         streak = streak,
-        chart = chart.toList(),
+        chart = chart.map { it / 1000 },
         channels = channels.take(top),
         topVideos = videos.take(top),
     )

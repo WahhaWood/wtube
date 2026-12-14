@@ -10,6 +10,7 @@ import dev.wahha.wtube.data.innertube.Channels
 import dev.wahha.wtube.data.innertube.ChatAction
 import dev.wahha.wtube.data.innertube.ChatRole
 import dev.wahha.wtube.data.innertube.ChatRun
+import dev.wahha.wtube.data.innertube.ChatSource
 import dev.wahha.wtube.data.innertube.FeedParser
 import dev.wahha.wtube.data.innertube.LikeStatus
 import dev.wahha.wtube.data.innertube.LiveChatParser
@@ -19,6 +20,7 @@ import dev.wahha.wtube.data.innertube.VideoState
 import dev.wahha.wtube.data.innertube.WatchParser
 import dev.wahha.wtube.data.innertube.countryName
 import dev.wahha.wtube.player.WatchReporter
+import dev.wahha.wtube.ui.video.ChatState
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -289,6 +291,37 @@ class InnerTubeTest {
         assertTrue(page.modes.first().selected)
         // Signed out the input panel is only "Sign in to chat".
         assertNull(page.input)
+    }
+
+    @Test
+    fun replayAppliesModerationAtItsOffsetAndRewinds() {
+        fun message(id: String, name: String) =
+            """{"liveChatTextMessageRenderer":{"id":"$id","authorName":{"simpleText":"$name"},"authorExternalChannelId":"$id"}}"""
+        val original = message("a", "Alice")
+        val changed = message("a", "Edited")
+        val last = message("b", "Bob")
+        val events = listOf(
+            """{"addChatItemAction":{"item":$original}}""",
+            """{"addChatItemAction":{"item":$last}}""",
+            """{"addBannerToLiveChatCommand":{"bannerRenderer":{"liveChatBannerRenderer":{"contents":$original}}}}""",
+            """{"replaceChatItemAction":{"targetItemId":"a","replacementItem":$changed}}""",
+            """{"markChatItemAsDeletedAction":{"targetItemId":"a"}}""",
+            """{"markChatItemsByAuthorAsDeletedAction":{"externalChannelId":"b"}}""",
+        ).mapIndexed { i, action -> """{"replayChatItemAction":{"videoOffsetTimeMsec":"$i","actions":[$action]}}""" }
+        val fixture = """{"continuationContents":{"liveChatContinuation":{"actions":[${events.joinToString()}]}}}"""
+        val actions = LiveChatParser.page(JsonParser.`object`().from(fixture)).actions
+        val chat = ChatState(ChatSource("token", true))
+        var cursor = chat.replayUntil(actions, 0, 3)
+        assertEquals("Edited", chat.messages.first().author)
+        assertEquals("Edited", chat.pinned?.author)
+        cursor = chat.replayUntil(actions, cursor, 4)
+        assertEquals("b", chat.messages.single().id)
+        assertNull(chat.pinned)
+        cursor = chat.replayUntil(actions, cursor, 5)
+        assertTrue(chat.messages.isEmpty())
+        chat.replayUntil(actions, cursor, 1)
+        assertEquals(listOf("Alice", "Bob"), chat.messages.map { it.author })
+        assertNull(chat.pinned)
     }
 
     @Test

@@ -18,6 +18,8 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.File
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 class JsonFileTest {
     @get:Rule val folder = TemporaryFolder()
@@ -32,6 +34,28 @@ class JsonFileTest {
         disk.load(file) { current = it ?: current }
         disk.awaitLoaded()
         assertEquals("new", current)
+    }
+
+    @Test fun forgetInvalidatesAnInFlightSnapshotAndAllowsNewSaves() = runBlocking {
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val file = File(folder.newFolder(), "queue.json")
+        var value = "old"
+        val disk = JsonFile("test", String.serializer()) {
+            val snapshot = value
+            entered.countDown()
+            release.await(5, TimeUnit.SECONDS)
+            snapshot
+        }
+        disk.load(file) {}
+        disk.save()
+        assertTrue(entered.await(5, TimeUnit.SECONDS))
+        disk.forget(file) { value = "new" }
+        release.countDown()
+        disk.save()
+        val deadline = System.currentTimeMillis() + 5000
+        while (!file.exists() && System.currentTimeMillis() < deadline) Thread.sleep(5)
+        assertEquals("new", json.decodeFromString(String.serializer(), file.readText()))
     }
 
     @Test fun restoreWaitsForDiskAndDoesNotPublishFailedWrites() = runBlocking {

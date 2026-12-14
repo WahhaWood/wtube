@@ -38,12 +38,20 @@ data class ChatMessage(
 
 /** What a chat response asks for, in order. */
 sealed interface ChatAction {
-    data class Add(val message: ChatMessage) : ChatAction
-    data class Replace(val id: String, val message: ChatMessage) : ChatAction
-    data class Remove(val id: String) : ChatAction
-    data class RemoveAuthor(val channelId: String) : ChatAction
-    data class Pin(val message: ChatMessage) : ChatAction
-    data object Unpin : ChatAction
+    val offsetMs: Long
+
+    data class Add(val message: ChatMessage) : ChatAction {
+        override val offsetMs: Long get() = message.offsetMs
+    }
+    data class Replace(val id: String, val message: ChatMessage) : ChatAction {
+        override val offsetMs: Long get() = message.offsetMs
+    }
+    data class Remove(val id: String, override val offsetMs: Long) : ChatAction
+    data class RemoveAuthor(val channelId: String, override val offsetMs: Long) : ChatAction
+    data class Pin(val message: ChatMessage) : ChatAction {
+        override val offsetMs: Long get() = message.offsetMs
+    }
+    data class Unpin(override val offsetMs: Long) : ChatAction
 }
 
 /** One of YouTube's chat views: Top chat (filtered) or Live chat (everything), each with its reload token. */
@@ -78,7 +86,7 @@ object LiveChat {
         } else {
             InnerTube.post(session, "live_chat/get_live_chat") { value("continuation", token) }
         }
-        return LiveChatParser.page(response)
+        return LiveChatParser.page(response, if (replay) offsetMs else -1)
     }
 
     /** Posts [text] as the account; returns the message as YouTube shows it, if it said. */
@@ -96,7 +104,7 @@ object LiveChat {
 object LiveChatParser {
     private val Continuations = listOf("invalidationContinuationData", "timedContinuationData", "reloadContinuationData", "liveChatReplayContinuationData")
 
-    fun page(response: JsonObject): ChatPage {
+    fun page(response: JsonObject, offsetMs: Long = -1): ChatPage {
         val chat = response.getObject("continuationContents").getObject("liveChatContinuation")
         var continuation: String? = null
         var waitMs = 0L
@@ -113,7 +121,7 @@ object LiveChatParser {
                 val token = item.getObject("continuation").getObject("reloadContinuationData").getString("continuation") ?: return@mapNotNull null
                 ChatMode(item.getString("title").orEmpty(), token, item.getBoolean("selected", false))
             }.orEmpty()
-        return ChatPage(actions(chat.getArray("actions"), -1), continuation, waitMs, seekToken, modes, input(chat.getObject("actionPanel")))
+        return ChatPage(actions(chat.getArray("actions"), offsetMs), continuation, waitMs, seekToken, modes, input(chat.getObject("actionPanel")))
     }
 
     /** The account's own message in a `send_message` response. */
@@ -129,13 +137,13 @@ object LiveChatParser {
                 "replaceChatItemAction" -> listOfNotNull(
                     message(body.getObject("replacementItem"), offsetMs)?.let { ChatAction.Replace(body.getString("targetItemId").orEmpty(), it) },
                 )
-                "removeChatItemAction", "markChatItemAsDeletedAction" -> listOfNotNull(body.getString("targetItemId")?.let(ChatAction::Remove))
+                "removeChatItemAction", "markChatItemAsDeletedAction" -> listOfNotNull(body.getString("targetItemId")?.let { ChatAction.Remove(it, offsetMs) })
                 "removeChatItemByAuthorAction", "markChatItemsByAuthorAsDeletedAction" ->
-                    listOfNotNull(body.getString("externalChannelId")?.let(ChatAction::RemoveAuthor))
+                    listOfNotNull(body.getString("externalChannelId")?.let { ChatAction.RemoveAuthor(it, offsetMs) })
                 "addBannerToLiveChatCommand" -> listOfNotNull(
                     message(body.getObject("bannerRenderer").getObject("liveChatBannerRenderer").getObject("contents"), offsetMs)?.let(ChatAction::Pin),
                 )
-                "removeBannerForLiveChatCommand" -> listOf(ChatAction.Unpin)
+                "removeBannerForLiveChatCommand" -> listOf(ChatAction.Unpin(offsetMs))
                 else -> emptyList()
             }
         }

@@ -90,6 +90,26 @@ class PlaybackChangesTest {
         assertEquals(4, sent.size)
     }
 
+    @Test fun changeOfVideoClosesThePreviousRangeBeforeTheNextTick() = runTest {
+        val sent = mutableListOf<String>()
+        Account.save(Session("test"))
+        val reporter = WatchReporter(
+            backgroundScope,
+            player,
+            settings = MutableStateFlow(AppSettings(reportWatching = true)),
+            trackingFor = { _, _ -> Tracking("https://www.youtube.com/play", "https://www.youtube.com/time") },
+            ping = { _, url -> sent += url },
+        )
+        runCurrent()
+        val next = MediaItem.Builder().setMediaId("next").build()
+        val before = Player.PositionInfo(null, 0, item, null, 0, 12_345, 12_345, -1, -1)
+        val after = Player.PositionInfo(null, 0, next, null, 0, 0, 0, -1, -1)
+        reporter.onPositionDiscontinuity(before, after, Player.DISCONTINUITY_REASON_REMOVE)
+        reporter.onMediaItemTransition(next, Player.MEDIA_ITEM_TRANSITION_REASON_PLAYLIST_CHANGED)
+        runCurrent()
+        assertTrue(sent.single { "/time?" in it }.contains("et=12.345"))
+    }
+
     @Test fun hidingWithoutBackgroundPlaybackCancelsTheCountdownAndAnyPendingLookup() {
         val video = VideoItem("v", "t", null, "c", null, null, 60, 1, null, false)
         Autoplay.schedule(video, 8_000)

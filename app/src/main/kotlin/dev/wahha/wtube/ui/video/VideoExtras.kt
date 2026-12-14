@@ -184,7 +184,7 @@ fun CommentsPreview(comments: PagedList<Comment>, onOpen: () -> Unit) {
 @Composable
 fun CommentsSheet(comments: VideoComments, onLink: (String) -> Unit, onDismiss: () -> Unit) {
     AppSheet(onDismissRequest = onDismiss) {
-        CommentsContent(comments, onLink, listModifier = Modifier.fillMaxHeight(0.85f))
+        CommentsContent(comments, onLink, modifier = Modifier.fillMaxHeight(0.85f))
     }
 }
 
@@ -193,7 +193,7 @@ fun CommentsSheet(comments: VideoComments, onLink: (String) -> Unit, onDismiss: 
 fun ColumnScope.CommentsContent(
     comments: VideoComments,
     onLink: (String) -> Unit,
-    listModifier: Modifier = Modifier,
+    modifier: Modifier = Modifier,
     onClose: (() -> Unit)? = null,
 ) {
     val listState = rememberLazyListState()
@@ -223,7 +223,7 @@ fun ColumnScope.CommentsContent(
         }
     }
     if (comments.box != null) CommentBox(comments::post)
-    LazyColumn(state = listState, modifier = listModifier) {
+    LazyColumn(state = listState, modifier = modifier) {
         comments.list.items.forEach { comment ->
             item(key = comment.id) {
                 CommentRow(

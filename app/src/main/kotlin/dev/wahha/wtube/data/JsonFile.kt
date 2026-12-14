@@ -14,8 +14,10 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.encodeToStream
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
@@ -60,13 +62,28 @@ internal class JsonFile<T>(private val tag: String, private val serializer: KSer
 
     /** Clearing a store must also discard a read still in flight, even when memory is empty. */
     @Synchronized
-    fun overwrite(persist: Boolean = true, change: () -> Unit) {
+    fun overwrite(change: () -> Unit) {
         superseded = true
         change()
-        if (persist) save()
+        save()
     }
 
+    private var generation = 0L
+    private var forgotten = false
+
+    /** Invalidate pending snapshots before deleting. Never wait for encoding or fsync on the main thread. */
+    @Synchronized
+    fun forget(file: File?, clear: () -> Unit) {
+        superseded = true
+        generation++
+        forgotten = true
+        clear()
+        file?.delete()
+    }
+
+    @Synchronized
     fun save() {
+        forgotten = false
         dirty.trySend(Unit)
     }
 
@@ -74,7 +91,7 @@ internal class JsonFile<T>(private val tag: String, private val serializer: KSer
     suspend fun replace(value: T, publish: (T) -> Unit) = withContext(Dispatchers.IO) {
         val file = ready.await()
         writing.withLock {
-            writeAtomically(file, json.encodeToString(serializer, value))
+            writeJson(file, serializer, value)
             publish(value)
         }
     }
@@ -82,7 +99,17 @@ internal class JsonFile<T>(private val tag: String, private val serializer: KSer
     private suspend fun write(file: File) {
         repeat(RETRIES) { attempt ->
             val failure = runCatching {
-                writing.withLock { writeAtomically(file, json.encodeToString(serializer, current())) }
+                writing.withLock {
+                    val revision = synchronized(this@JsonFile) {
+                        if (forgotten) return
+                        generation
+                    }
+                    writeJson(file, serializer, current()) { tmp ->
+                        synchronized(this@JsonFile) {
+                            if (generation == revision) tmp.publish(file)
+                        }
+                    }
+                }
             }.exceptionOrNull() ?: return
             Log.e(tag, "Could not save ${file.name} (attempt ${attempt + 1})", failure)
             delay(1_000L shl attempt)
@@ -94,15 +121,30 @@ internal class JsonFile<T>(private val tag: String, private val serializer: KSer
     }
 }
 
+@OptIn(ExperimentalSerializationApi::class)
+internal fun <T> writeJson(file: File, serializer: KSerializer<T>, value: T, publish: (File) -> Unit = { it.publish(file) }) {
+    writeAtomically(file, publish) { out ->
+        val buffer = out.buffered()
+        Json.encodeToStream(serializer, value, buffer)
+        buffer.flush()
+    }
+}
+
+internal fun writeAtomically(file: File, text: String) = writeAtomically(file, { it.publish(file) }) { it.write(text.toByteArray()) }
+
+private fun File.publish(file: File) {
+    if (!renameTo(file)) throw IOException("Could not move $name over ${file.name}")
+}
+
 /** Replaces [file] whole: a crash halfway leaves the old contents and at most a stray `.tmp`. */
-internal fun writeAtomically(file: File, text: String) {
+private fun writeAtomically(file: File, publish: (File) -> Unit, write: (FileOutputStream) -> Unit) {
     val tmp = File.createTempFile(file.name + ".", ".tmp", file.parentFile)
     try {
         FileOutputStream(tmp).use { out ->
-            out.write(text.toByteArray())
+            write(out)
             out.fd.sync()
         }
-        if (!tmp.renameTo(file)) throw IOException("Could not move ${tmp.name} over ${file.name}")
+        publish(tmp)
     } finally {
         tmp.delete()
     }

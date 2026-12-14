@@ -66,25 +66,24 @@ internal class StatsRecorder(private val scope: CoroutineScope, private val play
         commit()
     }
 
-    /** Hands the seconds played since [mark] to [WatchStats]. */
+    /** Hands the time played since [mark] to [WatchStats]. */
     private fun commit() {
         val id = videoId ?: return
         videoId = null
-        val seconds = (SystemClock.elapsedRealtime() - startedAt) / 1000
-        if (seconds <= 0 || !Settings.current.value.saveHistory) return
+        val elapsed = SystemClock.elapsedRealtime() - startedAt
+        if (elapsed <= 0 || !Settings.current.value.saveHistory) return
         val video = History.entryOf(id)?.video
         val info = if (video == null) YouTube.cachedStreamInfo(id) else null
         val title = video?.title ?: info?.name ?: return
-        WatchStats.add(
-            StatsEntry(
-                day = WatchStats.dayOf(System.currentTimeMillis()),
-                videoId = id,
-                title = title,
-                channel = video?.channelName ?: info?.uploaderName,
-                channelUrl = video?.channelUrl ?: info?.uploaderUrl,
-                seconds = seconds,
-            ),
+        val entry = StatsEntry(
+            day = 0,
+            videoId = id,
+            title = title,
+            channel = video?.channelName ?: info?.uploaderName,
+            channelUrl = video?.channelUrl ?: info?.uploaderUrl,
+            seconds = 0,
         )
+        WatchStats.add(WatchStats.split(entry, System.currentTimeMillis(), elapsed))
     }
 
     private companion object {

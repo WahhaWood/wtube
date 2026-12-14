@@ -53,7 +53,7 @@ class Backup(
             return json.decodeFromJsonElement(serializer(), merged).also {
                 require(it.version == VERSION) { "Unsupported backup version" }
                 val today = WatchStats.dayOf(System.currentTimeMillis())
-                require(it.stats.orEmpty().all { row -> row.day in 0..(today + 1) && row.seconds in 1..WatchStats.MAX_SECONDS })
+                require(it.stats.orEmpty().all { row -> row.day in 0..(today + 1) && row.validTime() })
                 require(
                     it.history.all { row ->
                         val duration = row.video.duration

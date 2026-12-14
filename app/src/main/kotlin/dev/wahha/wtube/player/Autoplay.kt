@@ -123,8 +123,7 @@ object PlayQueue {
     /** The app is being closed by hand: at once, not by the writer, as the process goes right after. */
     fun forget() {
         cancelSelection()
-        disk.overwrite(persist = false) { state.value = emptyList() }
-        file?.delete()
+        disk.forget(file) { state.value = emptyList() }
     }
 
     private fun change(block: (List<VideoItem>) -> List<VideoItem>) {
@@ -185,8 +184,7 @@ object SleepTimer {
 
     /** The app is being closed by hand: at once, not by the writer, as the process goes right after. */
     fun forget() {
-        state.value = null
-        file?.delete()
+        disk.forget(file) { state.value = null }
     }
 
     private fun set(sleep: Sleep?) {

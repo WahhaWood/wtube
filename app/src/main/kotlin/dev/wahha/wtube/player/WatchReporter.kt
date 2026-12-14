@@ -1,8 +1,10 @@
 package dev.wahha.wtube.player
 
 import android.util.Log
+import androidx.annotation.OptIn
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
+import androidx.media3.common.util.UnstableApi
 import dev.wahha.wtube.data.AppSettings
 import dev.wahha.wtube.data.Settings
 import dev.wahha.wtube.data.account.Account
@@ -69,10 +71,16 @@ internal class WatchReporter(
         if (isPlaying) start() else pause()
     }
 
+    @OptIn(UnstableApi::class)
     override fun onPositionDiscontinuity(oldPosition: Player.PositionInfo, newPosition: Player.PositionInfo, reason: Int) {
         val report = report ?: return
+        if (oldPosition.mediaItem?.mediaId != report.videoId) return
+        if (oldPosition.mediaItemIndex != newPosition.mediaItemIndex || newPosition.mediaItem?.mediaId != report.videoId) {
+            watchtime(report, oldPosition.positionMs / 1000.0, playing = false, finalRange = true)
+            reset()
+            return
+        }
         if (reason != Player.DISCONTINUITY_REASON_SEEK && reason != Player.DISCONTINUITY_REASON_SEEK_ADJUSTMENT) return
-        if (oldPosition.mediaItemIndex != newPosition.mediaItemIndex) return
         watchtime(report, oldPosition.positionMs / 1000.0, playing = player.isPlaying)
         report.from = newPosition.positionMs / 1000.0
     }
@@ -85,7 +93,7 @@ internal class WatchReporter(
             looped.from = 0.0
             return
         }
-        // The position already belongs to the new item: the old one keeps what it reported up to its last tick or pause.
+        // The discontinuity already closed the previous range using the old position.
         reset()
         if (player.isPlaying) start()
     }
@@ -122,7 +130,7 @@ internal class WatchReporter(
         report.from = positionSeconds()
     }
 
-    private fun watchtime(report: Report, to: Double, playing: Boolean) {
+    private fun watchtime(report: Report, to: Double, playing: Boolean, finalRange: Boolean = false) {
         val tracking = report.tracking ?: return
         if (to <= report.from) return
         val url = report.url(
@@ -132,11 +140,12 @@ internal class WatchReporter(
             "cmt" to seconds(to),
             "state" to if (playing) "playing" else "paused",
         )
-        scope.launch { send(report, url) }
+        scope.launch { send(report, url, finalRange) }
     }
 
-    private suspend fun send(source: Report, url: String) {
-        if (source !== report || source.owner !== Account.active || !settings.value.reportWatching) return
+    private suspend fun send(source: Report, url: String, finalRange: Boolean = false) {
+        if (!finalRange && source !== report) return
+        if (source.owner !== Account.active || !settings.value.reportWatching) return
         runQuietly { ping(source.owner, url) }
     }
 

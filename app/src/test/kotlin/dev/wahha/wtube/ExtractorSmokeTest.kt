@@ -286,18 +286,25 @@ class ExtractorSmokeTest {
     // Asked in Russian, YouTube gives Russian videos their own titles; counts and dates still parse.
     @Test
     fun russianAnswersKeepTitlesCountsAndDates() = runBlocking {
+        val previous = YouTubeLanguage.override
+        val id = "jNQXAC9IVRw"
+        // StreamInfo is cached by id. Do not validate a previous test's English response.
+        YouTube.forget(id)
         YouTubeLanguage.override = "ru"
         try {
             val videos = YouTube.search("wylsacom").items.filterIsInstance<VideoItem>()
             println("ru search: " + videos.take(3).joinToString { "${it.title} / ${it.views} / ${it.uploadedAt}" })
             assertTrue(videos.count { Cyrillic.containsMatchIn(it.title) } >= videos.size / 2)
             assertTrue(videos.filterNot { it.isLive }.all { it.views >= 1000 && it.uploadedAt != null })
-            val related = YouTube.streamInfo("jNQXAC9IVRw").relatedItems.orEmpty().filterIsInstance<StreamInfoItem>()
+            val related = YouTube.streamInfo(id).relatedItems.orEmpty().filterIsInstance<StreamInfoItem>()
             println("ru related: " + related.take(3).joinToString { "${it.name} / ${it.viewCount} / ${it.textualUploadDate}" })
             assertTrue(related.isNotEmpty())
-            assertTrue(related.filter { it.streamType == StreamType.VIDEO_STREAM }.all { it.viewCount >= 1000 && it.uploadDate != null })
+            for (video in related.filter { it.streamType == StreamType.VIDEO_STREAM }) {
+                assertTrue("views=${video.viewCount}, date=${video.textualUploadDate}", video.viewCount >= 1000 && video.uploadDate != null)
+            }
         } finally {
-            YouTubeLanguage.override = "en"
+            YouTube.forget(id)
+            YouTubeLanguage.override = previous
         }
     }
 

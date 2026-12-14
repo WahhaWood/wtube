@@ -119,9 +119,11 @@ fun Player.saveProgress() {
     val duration = duration
     val position = currentPosition
     if (duration == C.TIME_UNSET || duration <= 0) return
-    val finished = position > duration - 15_000
+    val finished = isFinished(position, duration)
     History.savePosition(id, if (finished) 0 else position, finished)
 }
+
+internal fun isFinished(position: Long, duration: Long) = duration > 0 && position >= duration - minOf(15_000L, duration / 10)
 
 val LocalPlayerConnection = staticCompositionLocalOf<PlayerConnection> { error("No PlayerConnection") }
 

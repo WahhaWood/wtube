@@ -2,6 +2,7 @@ package dev.wahha.wtube
 
 import android.app.PictureInPictureParams
 import android.content.pm.PackageManager
+import android.graphics.Rect
 import android.os.Build
 import android.util.Rational
 import androidx.activity.ComponentActivity
@@ -19,11 +20,22 @@ class PictureInPicture(private val activity: ComponentActivity) {
     var active by mutableStateOf(false)
         private set
     private var enabled = false
+    private var source: Rect? = null
     private val supported = activity.packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)
 
     fun setEnabled(value: Boolean) {
         if (!supported || enabled == value) return
         enabled = value
+        updateParams()
+    }
+
+    fun setSource(bounds: Rect) {
+        if (!supported || active || bounds.isEmpty || source == bounds) return
+        source = bounds
+        if (enabled) updateParams()
+    }
+
+    private fun updateParams() {
         // The player's dispose turns it off while the activity is being destroyed, and the system then
         // throws "Can't find activity for token": nothing is left to set it on.
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && !activity.isDestroyed && !activity.isFinishing) {
@@ -43,7 +55,10 @@ class PictureInPicture(private val activity: ComponentActivity) {
 
     private fun params(): PictureInPictureParams = PictureInPictureParams.Builder()
         .setAspectRatio(Rational(16, 9))
-        .apply { if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) setAutoEnterEnabled(enabled) }
+        .apply {
+            source?.let { setSourceRectHint(it) }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) setAutoEnterEnabled(enabled)
+        }
         .build()
 }
 
