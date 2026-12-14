@@ -2,6 +2,7 @@ package dev.wahha.wtube.ui.video
 
 import android.app.Activity
 import android.media.AudioManager
+import android.view.accessibility.AccessibilityManager
 import androidx.annotation.OptIn
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateDpAsState
@@ -189,7 +190,7 @@ fun VideoPlayer(
     val colors = MaterialTheme.colorScheme
     val settings by Settings.current.collectAsStateWithLifecycle()
     val upcoming by Autoplay.upcoming.collectAsStateWithLifecycle()
-    var controlsVisible by remember { mutableStateOf(true) }
+    var controlsRequested by remember { mutableStateOf(true) }
     // Bumped on every interaction, restarting the hide timer.
     var interaction by remember { mutableIntStateOf(0) }
     var burst by remember { mutableStateOf<SeekBurst?>(null) }
@@ -201,6 +202,16 @@ fun VideoPlayer(
     val haptic = LocalHapticFeedback.current
     var fill by remember { mutableStateOf(false) }
     val context = LocalContext.current
+    // Hiding the controls also removes them from the screen reader's focus order.
+    val accessibility = remember(context) { context.getSystemService(AccessibilityManager::class.java) }
+    var exploring by remember(accessibility) { mutableStateOf(accessibility.isTouchExplorationEnabled) }
+    DisposableEffect(accessibility) {
+        val listener = AccessibilityManager.TouchExplorationStateChangeListener { exploring = it }
+        accessibility.addTouchExplorationStateChangeListener(listener)
+        exploring = accessibility.isTouchExplorationEnabled
+        onDispose { accessibility.removeTouchExplorationStateChangeListener(listener) }
+    }
+    val controlsVisible = controlsRequested || exploring
     // Volume or brightness while a swipe changes it.
     var level by remember { mutableStateOf<Pair<LevelKind, Float>?>(null) }
     // A short message in the middle (zoom, autoplay), as a string resource; 0 when none.
@@ -211,10 +222,10 @@ fun VideoPlayer(
     val audioOnly = C.TRACK_TYPE_VIDEO in state.parameters.disabledTrackTypes
     val step = settings.doubleTapSeconds
 
-    LaunchedEffect(controlsVisible, interaction, state.isPlaying, scrub, settingsOpen) {
-        if (controlsVisible && state.isPlaying && scrub == null && !settingsOpen) {
+    LaunchedEffect(controlsRequested, interaction, state.isPlaying, scrub, settingsOpen) {
+        if (controlsRequested && state.isPlaying && scrub == null && !settingsOpen) {
             delay(HIDE_DELAY_MS)
-            controlsVisible = false
+            controlsRequested = false
         }
     }
     LaunchedEffect(burst?.key) {
@@ -301,12 +312,12 @@ fun VideoPlayer(
                                 if (player.isPlaying) {
                                     haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                                     boosting = true
-                                    controlsVisible = false
+                                    controlsRequested = false
                                     player.setPlaybackSpeed(BOOST_SPEED)
                                 }
                             },
                             onTap = {
-                                controlsVisible = !controlsVisible
+                                controlsRequested = !controlsRequested
                                 interaction++
                             },
                             onDoubleTap = { offset ->
@@ -314,7 +325,7 @@ fun VideoPlayer(
                                 seekBy(forward)
                                 val previous = burst?.takeIf { it.forward == forward }
                                 burst = SeekBurst(forward, (previous?.seconds ?: 0) + Settings.current.value.doubleTapSeconds, (burst?.key ?: 0) + 1)
-                                controlsVisible = false
+                                controlsRequested = false
                             },
                         )
                     }
@@ -361,7 +372,7 @@ fun VideoPlayer(
                                     val span = minOf(duration, SEEK_DRAG_SPAN_MS).toFloat() / duration
                                     var fraction = (player.currentPosition.toFloat() / duration + total.x / size.width * span).coerceIn(0f, 1f)
                                     scrub = fraction
-                                    controlsVisible = true
+                                    controlsRequested = true
                                     // A restart of this input (fullscreen, a turn) cancels mid-drag: the preview must still go.
                                     try {
                                         val completed = drag(down.id) { change ->

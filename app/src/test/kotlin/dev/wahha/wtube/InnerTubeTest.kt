@@ -170,6 +170,21 @@ class InnerTubeTest {
     }
 
     @Test
+    fun channelSubscriptionFollowsTheHeaderKey() {
+        val updates = """[{"subscriptionStateEntity":{"key":"other","subscribed":false}},
+            {"subscriptionStateEntity":{"key":"another","subscribed":false}},
+            {"subscriptionStateEntity":{"key":"owner","subscribed":true}}]"""
+        fun page(key: String) = JsonParser.`object`().from(
+            """{"header":{"subscribeButtonViewModel":{"stateEntityStoreKey":"$key"}},"frameworkUpdates":$updates}""",
+        )
+        assertEquals(true, WatchParser.subscribed(page("owner")))
+        assertEquals(false, WatchParser.subscribed(page("other")))
+        assertNull(WatchParser.subscribed(page("unknown")))
+        assertNull(WatchParser.subscribed(JsonParser.`object`().from("""{"frameworkUpdates":$updates}""")))
+        assertEquals(false, WatchParser.subscribed(JsonParser.`object`().from("""{"frameworkUpdates":{"subscriptionStateEntity":{"subscribed":false}}}""")))
+    }
+
+    @Test
     fun watchStateFromNext() {
         val watch = WatchParser.watch(fixture("watch_next.json"))
         assertEquals(VideoState(LikeStatus.LIKE, "UCuAXFkgsw1L7xaCfnd5JJOw", subscribed = true), watch.state)

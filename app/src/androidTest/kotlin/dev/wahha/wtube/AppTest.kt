@@ -4,6 +4,7 @@ import android.content.Intent
 import android.media.AudioManager
 import android.net.Uri
 import android.os.ParcelFileDescriptor
+import android.view.accessibility.AccessibilityManager
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
@@ -241,6 +242,25 @@ class AppTest {
         compose.waitUntilExactlyOneExists(hasText("1,5x"), UI_TIMEOUT)
         compose.onNodeWithText("Субтитры").assertExists()
         Settings.set(Settings.Speed, 1f)
+    }
+
+    /** Run with and without TalkBack. Only touch exploration keeps the controls in the focus order. */
+    @Test
+    fun playbackControlsFollowTouchExploration() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val accessibility = context.getSystemService(AccessibilityManager::class.java)
+        launchVideo()
+        compose.mainClock.advanceTimeBy(5_000)
+        compose.waitForIdle()
+        assertEquals(str(R.string.player_state_playing), playerState())
+        val pause = compose.onNodeWithTag("player_play_pause")
+        if (accessibility.isTouchExplorationEnabled) {
+            compose.onNodeWithContentDescription(str(R.string.player_seek_bar)).assertExists()
+            pause.performClick()
+            compose.waitUntil(UI_TIMEOUT) { playerState() == str(R.string.player_state_paused) }
+        } else {
+            pause.assertDoesNotExist()
+        }
     }
 
     /** In fullscreen an upward swipe on the right side raises the volume; turned off in Settings it does nothing. */

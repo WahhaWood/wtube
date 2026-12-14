@@ -55,7 +55,7 @@ object WatchParser {
         val channelId = button?.getString("channelId")
             ?: FeedParser.findFirst(secondary, "subscribeEndpoint")?.getArray("channelIds")?.firstOrNull() as? String
             ?: FeedParser.findFirst(FeedParser.findFirst(secondary, "videoOwnerRenderer"), "browseEndpoint")?.getString("browseId")
-        val subscribed = button?.takeIf { it.isBoolean("subscribed") }?.getBoolean("subscribed") ?: subscribedEntity(updates)
+        val subscribed = button?.takeIf { it.isBoolean("subscribed") }?.getBoolean("subscribed") ?: subscribedEntity(updates, secondary)
         val comments = FeedParser.findFirst(contents, "itemSectionRenderer") { it.getString("sectionIdentifier") == "comment-item-section" }
         val owner = FeedParser.findFirst(secondary, "videoOwnerRenderer")
         return Watch(
@@ -91,11 +91,16 @@ object WatchParser {
 
     /** Whether the account follows the channel of a channel page (`browse` with its `UC…` id); null when unknown. */
     fun subscribed(channelPage: JsonObject): Boolean? =
-        subscribedEntity(channelPage["frameworkUpdates"])
-            ?: FeedParser.findFirst(channelPage["header"], "subscribeButtonRenderer")?.takeIf { it.isBoolean("subscribed") }?.getBoolean("subscribed")
+        FeedParser.findFirst(channelPage["header"], "subscribeButtonRenderer")?.takeIf { it.isBoolean("subscribed") }?.getBoolean("subscribed")
+            ?: subscribedEntity(channelPage["frameworkUpdates"], channelPage["header"])
 
-    private fun subscribedEntity(updates: Any?): Boolean? =
-        FeedParser.findFirst(updates, "subscriptionStateEntity") { it.isBoolean("subscribed") }?.getBoolean("subscribed")
+    private fun subscribedEntity(updates: Any?, owner: Any?): Boolean? {
+        // A channel page can include other channels' states before the header's own subscription.
+        val key = FeedParser.findFirst(owner, "subscribeButtonViewModel")?.getString("stateEntityStoreKey")
+        val states = FeedParser.findAll(updates, "subscriptionStateEntity").filter { it.isBoolean("subscribed") }
+        val state = if (key == null) states.singleOrNull() else states.firstOrNull { it.getString("key") == key }
+        return state?.getBoolean("subscribed")
+    }
 
     /** The account's playlists from `playlist/get_add_to_playlist`, Watch later first as YouTube orders them. */
     fun playlistOptions(response: JsonObject): List<PlaylistOption> =

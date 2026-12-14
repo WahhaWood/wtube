@@ -59,6 +59,12 @@ class AuditRegressionTest {
         checkActionResponse(JsonParser.`object`().from("{}"))
     }
 
+    @Test fun acceptsRatingAndSubscriptionResponsesWithoutStatus() {
+        // Only the structural fields from confirmed writes, without account data or tracking tokens.
+        checkActionResponse(JsonParser.`object`().from("""{"responseContext":{},"actions":[],"frameworkUpdates":{}}"""))
+        checkActionResponse(JsonParser.`object`().from("""{"responseContext":{},"frameworkUpdates":{}}"""))
+    }
+
     @Test fun fallbackUsesTheCapAndRetainsGenuinelySilentVideo() {
         assertEquals(360, fallbackHeight(listOf(720, 360, 1080), 480))
         assertEquals(360, fallbackHeight(listOf(720, 360), 240))
