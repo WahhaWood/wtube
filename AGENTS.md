@@ -16,3 +16,7 @@ Public repo. Personal YouTube client for Android: Kotlin, Jetpack Compose, Media
 - Icons: one `WIcons.X` per file in `ui/icon/`.
 - Background work belongs to `PlaybackService`. Before reusing a mechanic from a reference app, trace it fully.
 - Releases (version bump, tag with changelog) only on request. No phone or emulator on this server.
+
+## Git
+- Base branch: `main`. Work on `agent/<slug>`, auto-push every verified step, merge into the base only on request (global rules).
+- Tags and releases only on request (CI signs on tags).
