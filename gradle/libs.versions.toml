@@ -1,6 +1,6 @@
 [versions]
-agp = "9.4.1"
-kotlin = "2.4.21"
+agp = "9.5.3"
+kotlin = "2.5.0"
 composeBom = "2026.09.00"
 coreKtx = "1.19.1"
 activityCompose = "1.13.0"
@@ -29,7 +29,7 @@ espresso = "3.7.0"
 benchmark = "1.5.0"
 profileinstaller = "1.4.1"
 uiautomator = "2.4.0"
-spotless = "7.2.1"
+spotless = "8.12.0"
 ktlint = "1.7.1"
 
 [libraries]
