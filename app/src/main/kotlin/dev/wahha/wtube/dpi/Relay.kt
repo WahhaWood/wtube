@@ -22,7 +22,7 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 
 /** A byedpi proxy the [Relay] can send a connection through; [label] is the strategy id, for the log. */
-data class Backend(val port: Int, val label: String)
+data class Backend(val port: Int, val label: String, val requirePrivate: Boolean = false)
 
 /**
  * A SOCKS5 proxy in the app's process that stands in front of the byedpi proxies. A desync strategy works
@@ -47,6 +47,7 @@ class Relay(
     private val attemptMs: Long = ATTEMPT_MS,
     private val deadlineMs: Long = DEADLINE_MS,
     private val maxAttempts: Int = MAX_ATTEMPTS,
+    private val loginOnly: Boolean = false,
 ) : Closeable {
     private val server = ServerSocket(0, 64, InetAddress.getByName("127.0.0.1"))
     // One acceptor and two independent blocking directions per client. Probes never wait on these workers.
@@ -67,14 +68,11 @@ class Relay(
     private val slots = Semaphore(MAX_CLIENTS)
     private val password = ByteArray(16).also { SecureRandom().nextBytes(it) }.joinToString("") { "%02x".format(it) }
 
-    /** Lets clients in without the password: Chromium cannot log in to a SOCKS proxy, and the sign-in WebView goes through it. */
-    @Volatile var anonymous = false
-
     val port: Int get() = server.localPort
     val proxy get() = localSocks(port)
 
     init {
-        RelayLogins.add(port, password)
+        if (!loginOnly) RelayLogins.add(port, password)
         pool.execute {
             while (!closed.get()) {
                 val client = try {
@@ -106,7 +104,7 @@ class Relay(
 
     override fun close() {
         if (!closed.compareAndSet(false, true)) return
-        RelayLogins.remove(port)
+        if (!loginOnly) RelayLogins.remove(port)
         runCatching { server.close() }
         open.forEach { runCatching { it.close() } }
         probes.shutdownNow()
@@ -140,6 +138,7 @@ class Relay(
     private fun handle(client: Socket) {
         open += client
         try {
+            if (closed.get()) return
             client.tcpNoDelay = true
             client.soTimeout = HANDSHAKE_MS
             val input = client.getInputStream()
@@ -166,8 +165,9 @@ class Relay(
             }
             val portBytes = ByteArray(2).also { readFully(input, it) }
             val targetPort = ((portBytes[0].toInt() and 0xff) shl 8) or (portBytes[1].toInt() and 0xff)
-            // The app sends only YouTube's hosts here, by name; the sign-in page (anonymous) may load others.
-            if (!anonymous && (host == null || !isBypassHost(host))) {
+            // The isolated login bridge accepts only HTTPS endpoints necessary for Google sign-in.
+            val allowed = host != null && if (loginOnly) loginTarget(host, targetPort) else isBypassHost(host)
+            if (!allowed) {
                 output.write(byteArrayOf(5, 2, 0, 1, 0, 0, 0, 0, 0, 0))
                 return
             }
@@ -187,6 +187,7 @@ class Relay(
             val upstream = winner.socket ?: return
             open += upstream
             try {
+                if (closed.get()) return
                 output.write(winner.first, 0, winner.length)
                 output.flush()
                 client.soTimeout = 0
@@ -205,11 +206,11 @@ class Relay(
         }
     }
 
-    /** The rest of the SOCKS5 greeting and, unless [anonymous] lets the client skip it, the RFC 1929 login. */
+    /** The rest of the SOCKS5 greeting and, except on the dedicated login bridge, the RFC 1929 login. */
     private fun logIn(input: InputStream, output: java.io.OutputStream): Boolean {
         val methods = readBlock(input)
-        val byPassword = METHOD_PASSWORD in methods
-        if (!byPassword && !(anonymous && METHOD_NONE in methods)) {
+        val byPassword = !loginOnly && METHOD_PASSWORD in methods
+        if (!byPassword && !(loginOnly && METHOD_NONE in methods)) {
             output.write(byteArrayOf(5, METHOD_REFUSED))
             return false
         }
@@ -397,7 +398,11 @@ class Relay(
             socket.soTimeout = BACKEND_REPLY_MS
             val input = socket.getInputStream()
             val output = socket.getOutputStream()
-            output.write(byteArrayOf(5, 1, 0))
+            val greetingBytes = byteArrayOf(5, 1, 0)
+            val backend = attempt.combo.backend
+            val key = BackendAccess.key(backend.port)
+            if (key == null && backend.requirePrivate) throw IOException("backend not ready")
+            output.write(if (key == null) greetingBytes else key + greetingBytes)
             val greeting = ByteArray(2).also { readFully(input, it) }
             if (greeting[0].toInt() != 5 || greeting[1].toInt() != 0) throw IOException("bad greeting")
             val address = attempt.combo.address
@@ -434,6 +439,15 @@ class Relay(
     }
 
     companion object {
+        internal fun loginTarget(host: String, port: Int): Boolean {
+            if (port != 443) return false
+            val name = host.lowercase().trimEnd('.')
+            return name in setOf("accounts.google.com", "www.google.com", "consent.google.com", "myaccount.google.com",
+                "ssl.gstatic.com", "www.gstatic.com", "fonts.gstatic.com", "fonts.googleapis.com",
+                "youtube.com", "www.youtube.com", "m.youtube.com", "consent.youtube.com", "i.ytimg.com")
+            // Do not allow arbitrary subdomains or IP literals on an unauthenticated listener.
+        }
+
         /**
          * The phone itself or a local network. Java's site-local check for IPv6 knows only the retired fec0::/10,
          * so unique local fc00::/7 is checked by hand.

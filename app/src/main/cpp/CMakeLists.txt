@@ -3,7 +3,8 @@ cmake_minimum_required(VERSION 3.22.1)
 project(wtube_dpi C)
 
 # byedpi (hufrea/byedpi, MIT) is vendored at the commit in byedpi/COMMIT; scripts/update-byedpi.sh refreshes it.
-file(GLOB BYEDPI_SRC byedpi/*.c)
+include(byedpi/sources.cmake)
+list(TRANSFORM BYEDPI_SRC PREPEND "byedpi/")
 
 add_library(byedpi SHARED ${BYEDPI_SRC} byedpi-jni.c)
 target_include_directories(byedpi PRIVATE byedpi)

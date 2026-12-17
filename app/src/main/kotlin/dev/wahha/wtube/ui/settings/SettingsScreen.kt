@@ -1,11 +1,13 @@
 package dev.wahha.wtube.ui.settings
 
+import android.content.ClipData
 import android.content.Context
 import android.content.Intent
 import android.text.format.Formatter
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -45,6 +47,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
@@ -86,6 +89,7 @@ import dev.wahha.wtube.ui.icon.WIcons
 import dev.wahha.wtube.ui.video.QuickSpeeds
 import dev.wahha.wtube.ui.video.languageName
 import dev.wahha.wtube.ui.video.speedLabel
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
@@ -137,6 +141,7 @@ fun SettingsScreen() {
     var clearOpen by rememberSaveable { mutableStateOf(false) }
     var pendingImport by remember { mutableStateOf<Backup?>(null) }
     var preview by remember { mutableStateOf<Pair<File, String>?>(null) }
+    var collectingLog by remember { mutableStateOf(false) }
     var exportOpen by rememberSaveable { mutableStateOf(false) }
     var licensesOpen by rememberSaveable { mutableStateOf(false) }
     val context = LocalContext.current
@@ -173,7 +178,14 @@ fun SettingsScreen() {
             title = { Text(stringResource(R.string.log_review)) },
             text = { Text(report, Modifier.verticalScroll(rememberScrollState()), style = MaterialTheme.typography.bodySmall) },
             confirmButton = {
-                TextButton(onClick = { preview = null; shareLog(context, file) }) { Text(stringResource(R.string.settings_share_log)) }
+                TextButton(onClick = {
+                    try {
+                        shareLog(context, file)
+                        preview = null
+                    } catch (_: Exception) {
+                        Notices.show(R.string.settings_share_log_failed)
+                    }
+                }) { Text(stringResource(R.string.settings_share_log)) }
             },
             dismissButton = {
                 TextButton(onClick = {
@@ -442,13 +454,28 @@ fun SettingsScreen() {
         }
         item { ValueRow(stringResource(R.string.settings_extractor), BuildConfig.EXTRACTOR_VERSION, onClick = null) }
         item {
-            ValueRow(stringResource(R.string.settings_share_log), stringResource(R.string.settings_share_log_summary)) {
-                scope.launch {
-                    runCatching {
-                        withContext(Dispatchers.IO) { ErrorLog.report(context).let { it to it.readText() } }
-                    }.onSuccess { preview = it }.onFailure { Notices.show(R.string.settings_share_log_failed) }
-                }
-            }
+            ValueRow(
+                stringResource(R.string.settings_share_log),
+                stringResource(R.string.settings_share_log_summary),
+                onClick = if (collectingLog) null else {
+                    {
+                        if (!collectingLog) {
+                            collectingLog = true
+                            scope.launch {
+                                try {
+                                    preview = withContext(Dispatchers.IO) { ErrorLog.report(context).let { it to it.readText() } }
+                                } catch (e: CancellationException) {
+                                    throw e
+                                } catch (_: Exception) {
+                                    Notices.show(R.string.settings_share_log_failed)
+                                } finally {
+                                    collectingLog = false
+                                }
+                            }
+                        }
+                    }
+                },
+            )
         }
     }
 
@@ -569,6 +596,7 @@ private fun shareLog(context: Context, file: File) {
     val uri = FileProvider.getUriForFile(context, "${context.packageName}.files", file)
     val send = Intent(Intent.ACTION_SEND)
         .setType("text/plain")
+        .apply { clipData = ClipData.newRawUri(file.name, uri) }
         .putExtra(Intent.EXTRA_STREAM, uri)
         .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
     context.startActivity(Intent.createChooser(send, null))
@@ -771,7 +799,7 @@ internal fun SectionHeader(text: String) {
 internal fun SwitchRow(title: String, summary: String, checked: Boolean, key: Preferences.Key<Boolean>, enabled: Boolean = true) {
     Row(
         Modifier.fillMaxWidth()
-            .clickable(enabled = enabled) { Settings.set(key, !checked) }
+            .toggleable(checked, enabled = enabled, role = Role.Switch) { Settings.set(key, it) }
             .padding(horizontal = 20.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(16.dp),
@@ -780,7 +808,7 @@ internal fun SwitchRow(title: String, summary: String, checked: Boolean, key: Pr
             Text(title, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurface)
             Text(summary, style = MaterialTheme.typography.bodyMedium)
         }
-        Switch(checked = checked, onCheckedChange = { Settings.set(key, it) }, enabled = enabled)
+        Switch(checked = checked, onCheckedChange = null, enabled = enabled)
     }
 }
 

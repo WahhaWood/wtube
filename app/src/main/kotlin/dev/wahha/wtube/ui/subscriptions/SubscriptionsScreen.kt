@@ -77,39 +77,59 @@ import dev.wahha.wtube.ui.icon.WIcons
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.ensureActive
 import org.schabi.newpipe.extractor.Page
 
 /** New videos from subscribed channels, with the channels themselves in a row above. */
 class SubscriptionsViewModel(
-    private val feed: suspend (browseId: String, page: Page?) -> ItemsPage = Feeds::feed,
+    private val feed: (suspend (browseId: String, page: Page?) -> ItemsPage)? = null,
 ) : ViewModel() {
-    val videos = PagedList(viewModelScope, Item::url, cache = { FeedCache.account(Feeds.SUBSCRIPTIONS) }) { page -> feed(Feeds.SUBSCRIPTIONS, page) }
+    private var requestOwner: Session? = null
+    private suspend fun load(id: String, page: Page?, owner: Session?): ItemsPage =
+        feed?.invoke(id, page) ?: Feeds.feed(id, page, owner = owner)
+
+    val videos = PagedList(viewModelScope, Item::url, cache = { FeedCache.account(Feeds.SUBSCRIPTIONS).takeIf { requestOwner === Account.active } }) { page ->
+        load(Feeds.SUBSCRIPTIONS, page, requestOwner)
+    }
 
     var channels by mutableStateOf<List<ChannelItem>>(emptyList())
         private set
 
-    private var loadedFor: Any? = null
+    private var loadedFor by mutableStateOf<Any?>(null)
     private var channelsJob: Job? = null
 
     fun sync(session: Session?) {
         val key = session?.takeUnless { it.expired }?.stamp()
         if (key == loadedFor) return
+        requestOwner = session?.takeUnless { it.expired }
         loadedFor = key
         channelsJob?.cancel()
         channels = emptyList()
+        videos.clear()
         if (key != null) reload()
     }
 
+    init {
+        viewModelScope.launch { Account.session.collect { sync(it) } }
+    }
+
+    fun isCurrent(session: Session?): Boolean = loadedFor == session?.takeUnless { it.expired }?.stamp()
+
     fun reload(pullToRefresh: Boolean = false) {
+        if (loadedFor == null) return
         videos.refresh(pullToRefresh)
         val key = loadedFor
+        val owner = requestOwner
         channelsJob?.cancel()
         channelsJob = viewModelScope.launch {
-            val slot = FeedCache.account(Feeds.CHANNELS)
-            if (channels.isEmpty()) slot?.read()?.let { cached -> channels = cached.items.filterIsInstance<ChannelItem>() }
+            val slot = FeedCache.account(Feeds.CHANNELS).takeIf { owner === Account.active }
+            if (channels.isEmpty()) slot?.read()?.let { cached ->
+                kotlinx.coroutines.currentCoroutineContext().ensureActive()
+                if (loadedFor == key) channels = cached.items.filterIsInstance<ChannelItem>()
+            }
             // The row is extra: without it the feed still works.
             val loaded = try {
-                feed(Feeds.CHANNELS, null).items
+                load(Feeds.CHANNELS, null, owner).items
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -117,6 +137,7 @@ class SubscriptionsViewModel(
                 null
             }
             // Switched or signed out while it loaded: the answer belongs to the previous account.
+            kotlinx.coroutines.currentCoroutineContext().ensureActive()
             if (loaded != null && loadedFor == key) {
                 channels = loaded.filterIsInstance<ChannelItem>()
                 slot?.write(loaded)
@@ -131,7 +152,6 @@ fun SubscriptionsScreen(vm: SubscriptionsViewModel = viewModel()) {
     val nav = LocalNavigator.current
     val session by Account.session.collectAsStateWithLifecycle()
     val loaded by Account.loaded.collectAsStateWithLifecycle()
-    LaunchedEffect(session) { vm.sync(session) }
     val videos = vm.videos
     val listState = rememberLazyGridState()
     LoadMoreEffect(listState, loaded = videos.items.size) { videos.loadMore() }
@@ -160,7 +180,7 @@ fun SubscriptionsScreen(vm: SubscriptionsViewModel = viewModel()) {
             fullRow(key = "header") { ScreenHeader(stringResource(R.string.tab_subscriptions)) }
             fullRow(key = "expired") { ExpiredBanner(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) }
             when {
-                !loaded -> Unit
+                !loaded || !vm.isCurrent(session) -> Unit
                 session == null -> fullRow(key = "signed_out") {
                     MessageState(
                         WIcons.AccountCircle,

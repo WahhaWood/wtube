@@ -31,6 +31,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -49,6 +50,7 @@ import dev.wahha.wtube.data.PlaylistDetails
 import dev.wahha.wtube.data.PlaylistHead
 import dev.wahha.wtube.data.VideoItem
 import dev.wahha.wtube.data.YouTube
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.wahha.wtube.data.account.Account
 import dev.wahha.wtube.data.account.Session
 import dev.wahha.wtube.data.account.SessionExpiredException
@@ -90,6 +92,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import org.schabi.newpipe.extractor.Page
@@ -102,17 +105,27 @@ internal suspend fun Mutex.forAccount(owner: Session, edit: suspend () -> Unit) 
 
 internal val Item.playlistKey: String get() = (this as? VideoItem)?.occurrence ?: url
 
-internal suspend fun collectPlaylist(first: ItemsPage, more: suspend (Page, Int) -> ItemsPage): List<VideoItem> {
+internal suspend fun collectPlaylist(
+    first: ItemsPage,
+    onTruncated: (Int) -> Unit = {},
+    more: suspend (Page, Int) -> ItemsPage,
+): List<VideoItem> {
     val items = LinkedHashMap<String, VideoItem>()
     val visited = mutableSetOf<Pair<String?, String?>>()
     var page = first
     while (true) {
         for (video in page.items.filterIsInstance<VideoItem>()) {
+            if (video.playlistKey !in items && items.size == MAX_VIDEOS) {
+                onTruncated(items.size)
+                return items.values.toList()
+            }
             items.putIfAbsent(video.playlistKey, video)
-            if (items.size == MAX_VIDEOS) return items.values.toList()
         }
         val next = page.next ?: break
-        if (!visited.add(next.id to next.url) || visited.size > 50) break
+        if (!visited.add(next.id to next.url) || visited.size > 50 || items.size == MAX_VIDEOS) {
+            onTruncated(items.size)
+            break
+        }
         page = more(next, items.size)
     }
     return items.values.toList()
@@ -124,6 +137,10 @@ class PlaylistViewModel(private val url: String) : ViewModel() {
 
     // Whether the playlist came as the account sees it, not from the extractor or the disk.
     private var owner by mutableStateOf<Session?>(null)
+    private var sessionFor by mutableStateOf<Session?>(null)
+    private var initialised by mutableStateOf(false)
+
+    fun isCurrent(session: Session?): Boolean = initialised && sessionFor === session?.takeUnless { it.expired }
 
     private var changing = false
 
@@ -134,7 +151,10 @@ class PlaylistViewModel(private val url: String) : ViewModel() {
     val list = PagedList(
         viewModelScope,
         Item::playlistKey,
-        cache = { FeedCache.playlist(url) { details?.run { PlaylistHead(name, thumbnail, uploader, count) } } },
+        cache = {
+            FeedCache.playlist(url) { details?.run { PlaylistHead(name, thumbnail, uploader, count) } }
+                .takeIf { sessionFor === Account.active }
+        },
         onCached = { cached ->
             cached.playlist?.let { details = PlaylistDetails(url, it.name, it.thumbnail, it.uploader, it.count, ItemsPage(cached.items, null)) }
         },
@@ -145,7 +165,7 @@ class PlaylistViewModel(private val url: String) : ViewModel() {
                 details = it
             }.firstPage
             Feeds.isCursor(page) && owner !== Account.active -> throw SessionExpiredException()
-            Feeds.isCursor(page) -> Feeds.more(page)
+            Feeds.isCursor(page) -> Feeds.more(page, owner = owner)
             else -> YouTube.playlistMore(url, page)
         }
     }
@@ -156,20 +176,40 @@ class PlaylistViewModel(private val url: String) : ViewModel() {
      */
     private suspend fun load(): PlaylistDetails {
         owner = null
-        val account = Account.active ?: return YouTube.playlist(url)
+        val account = sessionFor
+        if (account !== Account.active) throw SessionExpiredException()
+        if (account == null) {
+            if (YouTube.playlistIdOf(url) in setOf(Feeds.WATCH_LATER, Feeds.LIKED)) throw SessionExpiredException()
+            return YouTube.playlist(url)
+        }
         return try {
-            Feeds.playlist(url).also { owner = account }
+            Feeds.playlist(url, owner = account).also {
+                currentCoroutineContext().ensureActive()
+                if (account !== Account.active) throw SessionExpiredException()
+                owner = account
+            }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            if (YouTube.playlistIdOf(url) in setOf(Feeds.WATCH_LATER, Feeds.LIKED)) throw e
+            if (e is SessionExpiredException || YouTube.playlistIdOf(url) in setOf(Feeds.WATCH_LATER, Feeds.LIKED)) throw e
             Log.w("Playlist", "Account request failed, extractor instead (${e.javaClass.simpleName})")
             YouTube.playlist(url)
         }
     }
 
     init {
-        list.refresh()
+        viewModelScope.launch {
+            combine(Account.loaded, Account.session) { loaded, session -> loaded to session }.collect { (loaded, session) ->
+                if (!loaded || isCurrent(session)) return@collect
+                sessionFor = session?.takeUnless { it.expired }
+                initialised = true
+                owner = null
+                details = null
+                partial?.choice?.complete(null)
+                list.clear()
+                list.refresh()
+            }
+        }
     }
 
     private val liked get() = YouTube.playlistIdOf(url) == Feeds.LIKED
@@ -258,12 +298,13 @@ class PlaylistViewModel(private val url: String) : ViewModel() {
         private set
 
     private suspend fun allVideos(): List<VideoItem> = edits.withLock {
-        val account = owner
+        val account = sessionFor
+        if (account !== Account.active) throw SessionExpiredException()
         suspend fun more(cursor: Page, count: Int): ItemsPage {
             while (true) {
                 try {
-                    if (account != null && account !== Account.active) throw SessionExpiredException()
-                    return if (Feeds.isCursor(cursor)) Feeds.more(cursor) else YouTube.playlistMore(url, cursor)
+                    if (account !== Account.active) throw SessionExpiredException()
+                    return if (Feeds.isCursor(cursor)) Feeds.more(cursor, owner = account) else YouTube.playlistMore(url, cursor)
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: SessionExpiredException) {
@@ -278,8 +319,10 @@ class PlaylistViewModel(private val url: String) : ViewModel() {
                 }
             }
         }
-        collectPlaylist(ItemsPage(list.items, list.next)) { cursor, size -> more(cursor, size) }
-            .also { if (account != null && account !== Account.active) throw SessionExpiredException() }
+        collectPlaylist(ItemsPage(list.items, list.next), onTruncated = {
+            Notices.show(R.string.playlist_limit, it.toString())
+        }) { cursor, size -> more(cursor, size) }
+            .also { if (account !== Account.active) throw SessionExpiredException() }
     }
 
     fun download(audioOnly: Boolean, quality: Int) {
@@ -325,6 +368,14 @@ private const val MAX_VIDEOS = 500
 @Composable
 fun PlaylistScreen(url: String) {
     val vm: PlaylistViewModel = viewModel(key = url) { PlaylistViewModel(url) }
+    val session by Account.session.collectAsStateWithLifecycle()
+    if (!vm.isCurrent(session)) {
+        Box(Modifier.fillMaxSize()) {
+            FeedSkeleton(Modifier.statusBarsPadding().padding(top = 64.dp), compact = true)
+            BackButton(Modifier.statusBarsPadding().padding(8.dp))
+        }
+        return
+    }
     vm.partial?.let { pending ->
         AlertDialog(
             onDismissRequest = { pending.choice.complete(null) },
@@ -338,7 +389,7 @@ fun PlaylistScreen(url: String) {
     val listState = rememberLazyListState()
     val nav = LocalNavigator.current
     fun playAll(shuffle: Boolean) = vm.playAll(shuffle) { nav.openVideo(it) }
-    var downloading by remember { mutableStateOf(false) }
+    var downloading by rememberSaveable { mutableStateOf(false) }
     if (downloading) PlaylistDownloadSheet(onPick = vm::download, onDismiss = { downloading = false })
     val editing = vm.editing
     val canRemove = vm.canRemove

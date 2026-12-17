@@ -10,6 +10,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dev.wahha.wtube.data.Dislikes
 import dev.wahha.wtube.data.Hidden
+import dev.wahha.wtube.data.HiddenItems
 import dev.wahha.wtube.data.PageOf
 import dev.wahha.wtube.data.Settings
 import dev.wahha.wtube.data.VideoDetails
@@ -90,10 +91,16 @@ class ShortsViewModel : ViewModel() {
         if (index >= items.size - LOAD_AHEAD) feed.loadMore()
     }
 
-    /** The page of short [id] if it is around, without making one. */
-    fun known(id: String): ShortPage? = pages[id]
+    // Channel identity outlives the full details/player cache. Keep only URL strings, not account data
+    // or whole video pages, and cap the index independently of the feed size.
+    private val channels = ShortChannels()
 
-    fun page(item: ShortItem): ShortPage = pages.getOrPut(item.id) { ShortPage(item, viewModelScope) }
+    fun allows(item: ShortItem, hidden: HiddenItems): Boolean =
+        hidden.videos.none { it.id == item.id } && !channels.isHidden(item.id, hidden)
+
+    fun page(item: ShortItem): ShortPage = pages.getOrPut(item.id) {
+        ShortPage(item, viewModelScope) { channel -> channels.remember(item.id, channel) }
+    }
 
     private object Unloaded
 
@@ -103,9 +110,28 @@ class ShortsViewModel : ViewModel() {
     }
 }
 
+internal class ShortChannels(private val limit: Int = 2048) {
+    private var urls by mutableStateOf<Map<String, String>>(emptyMap())
+
+    fun isHidden(id: String, hidden: HiddenItems): Boolean = urls[id]?.let(hidden::isHidden) == true
+
+    fun remember(id: String, channel: String?) {
+        if (channel == null || urls[id] == channel) return
+        urls = LinkedHashMap(urls).apply {
+            remove(id)
+            put(id, channel)
+            if (size > limit) remove(keys.first())
+        }
+    }
+}
+
 /** One short's page: what [YouTube.video] and the watch page say of it, and the account's rating and subscription. */
 @Stable
-class ShortPage(val item: ShortItem, private val scope: CoroutineScope) {
+class ShortPage(
+    val item: ShortItem,
+    private val scope: CoroutineScope,
+    private val rememberChannel: (String?) -> Unit,
+) {
     private val owner = Account.active
     var details by mutableStateOf<VideoDetails?>(null)
         private set
@@ -165,6 +191,7 @@ class ShortPage(val item: ShortItem, private val scope: CoroutineScope) {
                 this@ShortPage.watch = watch
                 val details = YouTube.video(item.id)
                 this@ShortPage.details = details
+                rememberChannel(details.item.channelUrl)
                 watch.await()?.state?.let { s ->
                     ratedBefore = s.like
                     state = if (s.channelId != null) s else s.copy(channelId = details.item.channelUrl?.substringAfter("/channel/", "")?.ifEmpty { null })

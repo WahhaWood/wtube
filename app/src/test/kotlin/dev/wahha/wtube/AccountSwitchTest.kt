@@ -117,6 +117,16 @@ class ExpireThenSignOutTest {
         }
     }
 
+    @Test fun rejectedOldSessionCannotExpireTheNewIdentity() = runBlocking {
+        val previous = Session(cookie = "SID=synthetic", authUser = 0)
+        val current = previous.copy(authUser = 1)
+        Account.save(previous)
+        Account.save(current)
+        Account.expire(previous)
+        delay(25)
+        assertEquals(current, Account.active)
+    }
+
     @Test fun expireMarksTheSessionAndKeepsItShown() = runBlocking {
         Account.save(Session(cookie = "SID=a"))
         Account.expire()

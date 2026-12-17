@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
@@ -28,7 +29,10 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -75,6 +79,22 @@ fun DownloadsScreen() {
     }
     // A drag freezes the run, not its contents; and a row that left it meanwhile must not be listed twice.
     val latest = remember(downloads) { downloads.associateBy { it.key } }
+    var deleting by rememberSaveable { mutableStateOf<String?>(null) }
+    deleting?.let { key ->
+        latest[key]?.let { download ->
+            AlertDialog(
+                onDismissRequest = { deleting = null },
+                text = { Text(stringResource(R.string.downloads_delete_confirm, download.video.title)) },
+                confirmButton = {
+                    TextButton(onClick = {
+                        deleting = null
+                        Downloads.remove(key)
+                    }) { Text(stringResource(R.string.downloads_delete)) }
+                },
+                dismissButton = { TextButton(onClick = { deleting = null }) { Text(stringResource(R.string.cancel)) } },
+            )
+        }
+    }
     val waiting = reorder.rows.map { latest[it.key] ?: it }
     val waitingKeys = waiting.mapTo(HashSet()) { it.key }
     val others = remember(downloads, waitingKeys) { downloads.arranged().filterNot { it.key in waitingKeys } }
@@ -118,24 +138,25 @@ fun DownloadsScreen() {
             }
         }
         items(others.filter { it.state == DownloadState.RUNNING }, key = { it.key }) { download ->
-            Box(Modifier.animateItem()) { DownloadRow(download, onOpen = {}) }
+            Box(Modifier.animateItem()) { DownloadRow(download, onOpen = {}, onDelete = { deleting = download.key }) }
         }
         items(waiting, key = { it.key }) { download ->
             DownloadRow(
                 download,
                 onOpen = {},
+                onDelete = { deleting = download.key },
                 modifier = reorder.row(this, download.key),
                 reorder = reorder.takeIf { waiting.size > 1 },
             )
         }
         items(others.filter { it.state != DownloadState.RUNNING }, key = { it.key }) { download ->
-            Box(Modifier.animateItem()) { DownloadRow(download, onOpen = { nav.openVideo(download.video.id) }) }
+            Box(Modifier.animateItem()) { DownloadRow(download, onOpen = { nav.openVideo(download.video.id) }, onDelete = { deleting = download.key }) }
         }
     }
 }
 
 @Composable
-private fun DownloadRow(download: Download, onOpen: () -> Unit, modifier: Modifier = Modifier, reorder: ListReorder<Download>? = null) {
+private fun DownloadRow(download: Download, onOpen: () -> Unit, onDelete: () -> Unit, modifier: Modifier = Modifier, reorder: ListReorder<Download>? = null) {
     val dragging = reorder?.isDragged(download.key) == true
     val handle = reorder?.handle(download.key)
     val context = LocalContext.current
@@ -182,7 +203,7 @@ private fun DownloadRow(download: Download, onOpen: () -> Unit, modifier: Modifi
             DownloadState.QUEUED, DownloadState.RUNNING -> IconButton(onClick = { Downloads.pause(download.key) }) { Icon(WIcons.Pause, contentDescription = stringResource(R.string.downloads_pause)) }
             DownloadState.DONE -> {}
         }
-        IconButton(onClick = { Downloads.remove(download.key) }) {
+        IconButton(onClick = onDelete) {
             Icon(WIcons.Delete, contentDescription = stringResource(R.string.downloads_delete), tint = colors.outline)
         }
     }

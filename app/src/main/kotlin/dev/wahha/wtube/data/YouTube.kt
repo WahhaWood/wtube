@@ -4,6 +4,7 @@ import android.util.Log
 import dev.wahha.wtube.data.innertube.FeedParser
 import dev.wahha.wtube.data.innertube.Feeds
 import dev.wahha.wtube.data.innertube.InnerTube
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
@@ -13,6 +14,8 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okhttp3.Call
@@ -137,6 +140,7 @@ object YouTube {
      * of the rest, if it can.
      */
     suspend fun streamInfo(id: String, onStreams: (() -> Unit)? = null): StreamInfo {
+        require(validVideoId(id)) { "Invalid video ID" }
         var streamsIn = false
         val fetch = synchronized(streamCache) {
             val cached = streamCache[id]?.takeIf { System.currentTimeMillis() - it.at < STREAM_TTL_MS }
@@ -169,18 +173,21 @@ object YouTube {
         fetch.info = fetchScope.async {
             try {
                 val scope = this
-                NewPipeDownloader.onCall.set { call ->
-                    fetch.call = call
-                    if (!scope.isActive) call.cancel()
+                val info = retryExtraction {
+                    NewPipeDownloader.onCall.set { call ->
+                        fetch.call = call
+                        if (!scope.isActive) call.cancel()
+                    }
+                    NewPipeDownloader.observer.set(if (early) EarlyStreams { kept -> scope.launch { keepEarly(id, kept, fetch) } } else null)
+                    try {
+                        StreamInfo.getInfo(service, watchUrl(id))
+                    } finally {
+                        NewPipeDownloader.onCall.remove()
+                        fetch.call = null
+                        NewPipeDownloader.observer.remove()
+                    }
                 }
-                NewPipeDownloader.observer.set(if (early) EarlyStreams { kept -> scope.launch { keepEarly(id, kept, fetch) } } else null)
-                val info = try {
-                    StreamInfo.getInfo(service, watchUrl(id))
-                } finally {
-                    NewPipeDownloader.onCall.remove()
-                    fetch.call = null
-                    NewPipeDownloader.observer.remove()
-                }
+
                 synchronized(streamCache) {
                     if (fetches[id] === fetch) streamCache[id] = CachedInfo(System.currentTimeMillis(), info, complete = true)
                 }
@@ -442,4 +449,36 @@ fun List<Image>.pick(minWidth: Int): String? {
     if (isEmpty()) return null
     val sized = sortedBy { if (it.width > 0) it.width else Int.MAX_VALUE }
     return (sized.firstOrNull { it.width <= 0 || it.width >= minWidth } ?: sized.last()).url
+}
+
+
+private val VideoIdPattern = Regex("[A-Za-z0-9_-]{11}")
+internal fun validVideoId(id: String): Boolean = VideoIdPattern.matches(id)
+
+internal fun isRetryableExtraction(error: Throwable): Boolean {
+    val causes = generateSequence(error) { it.cause }.take(8).toList()
+    if (causes.any { it is CancellationException || it is ContentNotAvailableException || it is javax.net.ssl.SSLException }) return false
+    return causes.any {
+        it is ExtractionHttpFailure && it.status in 502..504 ||
+            it is java.net.SocketTimeoutException || it is java.net.SocketException || it is java.net.UnknownHostException ||
+            it is java.io.EOFException
+    }
+}
+
+internal suspend fun <T> retryExtraction(
+    pause: suspend (Long) -> Unit = { delay(it) },
+    extract: () -> T,
+): T {
+    val waits = longArrayOf(350, 1100)
+    var failures = 0
+    while (true) {
+        kotlinx.coroutines.currentCoroutineContext().ensureActive()
+        try {
+            return extract()
+        } catch (e: Exception) {
+            kotlinx.coroutines.currentCoroutineContext().ensureActive()
+            if (failures >= waits.size || !isRetryableExtraction(e)) throw e
+            pause(waits[failures++])
+        }
+    }
 }

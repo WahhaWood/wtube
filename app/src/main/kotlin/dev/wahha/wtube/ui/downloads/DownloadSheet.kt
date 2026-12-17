@@ -2,6 +2,8 @@ package dev.wahha.wtube.ui.downloads
 
 import android.Manifest
 import android.os.Build
+import android.content.pm.PackageManager
+import androidx.core.content.ContextCompat
 import android.text.format.Formatter
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -45,6 +47,7 @@ import dev.wahha.wtube.ui.components.errorMessage
 import dev.wahha.wtube.ui.icon.Audiotrack
 import dev.wahha.wtube.ui.icon.Download
 import dev.wahha.wtube.ui.icon.WIcons
+import kotlinx.coroutines.CancellationException
 import org.schabi.newpipe.extractor.stream.AudioTrackType
 
 /** The audio track selected in the player right now, if it is playing [videoId]: the download keeps that dub. */
@@ -70,19 +73,27 @@ private fun pickedAudio(videoId: String): AudioChoice? {
 fun DownloadSheet(video: VideoItem, onDismiss: () -> Unit) {
     val context = LocalContext.current
     val audio = pickedAudio(video.id)
-    var options by remember { mutableStateOf<List<DownloadOption>?>(null) }
-    var error by remember { mutableStateOf<Throwable?>(null) }
-    LaunchedEffect(video.id) {
-        runCatching { downloadOptions(YouTube.streamInfo(video.id), audio) }.onSuccess { options = it }.onFailure { error = it }
+    var options by remember(video.id, audio) { mutableStateOf<List<DownloadOption>?>(null) }
+    var error by remember(video.id, audio) { mutableStateOf<Throwable?>(null) }
+    LaunchedEffect(video.id, audio) {
+        try {
+            options = downloadOptions(YouTube.streamInfo(video.id), audio)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            error = e
+        }
     }
-    var picked by remember { mutableStateOf<DownloadOption?>(null) }
+    var started by remember { mutableStateOf(false) }
+    val requestNotification = rememberNotificationPermission()
     fun start(option: DownloadOption) {
+        if (started) return
+        started = true
         Downloads.enqueue(video, option.audioOnly, option.height, audio)
         Notices.show(R.string.downloads_started)
+        requestNotification()
         onDismiss()
     }
-    // The progress notification needs the permission on Android 13+; the download runs either way.
-    val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { picked?.let(::start) }
 
     AppSheet(onDismissRequest = onDismiss) {
         Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom = 16.dp)) {
@@ -94,14 +105,7 @@ fun DownloadSheet(video: VideoItem, onDismiss: () -> Unit) {
                 list.isEmpty() -> Text(stringResource(R.string.downloads_unavailable), modifier = Modifier.padding(24.dp))
                 else -> list.forEach { option ->
                     Row(
-                        Modifier.fillMaxWidth().clickable {
-                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                                picked = option
-                                permission.launch(Manifest.permission.POST_NOTIFICATIONS)
-                            } else {
-                                start(option)
-                            }
-                        }.padding(horizontal = 24.dp, vertical = 14.dp),
+                        Modifier.fillMaxWidth().clickable { start(option) }.padding(horizontal = 24.dp, vertical = 14.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(16.dp),
                     ) {
@@ -126,12 +130,15 @@ private val ListQualities = listOf(1080, 720, 480, 360)
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun PlaylistDownloadSheet(onPick: (Boolean, Int) -> Unit, onDismiss: () -> Unit) {
-    var picked by remember { mutableStateOf<Pair<Boolean, Int>?>(null) }
+    var started by remember { mutableStateOf(false) }
+    val requestNotification = rememberNotificationPermission()
     fun start(choice: Pair<Boolean, Int>) {
+        if (started) return
+        started = true
         onPick(choice.first, choice.second)
+        requestNotification()
         onDismiss()
     }
-    val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { picked?.let(::start) }
     AppSheet(onDismissRequest = onDismiss) {
         Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom = 16.dp)) {
             Text(stringResource(R.string.downloads_playlist), style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp))
@@ -142,14 +149,7 @@ fun PlaylistDownloadSheet(onPick: (Boolean, Int) -> Unit, onDismiss: () -> Unit)
             )
             (ListQualities.map { false to it } + (true to 0)).forEach { choice ->
                 Row(
-                    Modifier.fillMaxWidth().clickable {
-                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                            picked = choice
-                            permission.launch(Manifest.permission.POST_NOTIFICATIONS)
-                        } else {
-                            start(choice)
-                        }
-                    }.padding(horizontal = 24.dp, vertical = 14.dp),
+                    Modifier.fillMaxWidth().clickable { start(choice) }.padding(horizontal = 24.dp, vertical = 14.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(16.dp),
                 ) {
@@ -160,6 +160,20 @@ fun PlaylistDownloadSheet(onPick: (Boolean, Int) -> Unit, onDismiss: () -> Unit)
                     )
                 }
             }
+        }
+    }
+}
+
+/** Notifications are optional; queue work first, then ask with no action pending on the OS result. */
+@Composable
+private fun rememberNotificationPermission(): () -> Unit {
+    val context = LocalContext.current
+    val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}
+    return {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) {
+            permission.launch(Manifest.permission.POST_NOTIFICATIONS)
         }
     }
 }

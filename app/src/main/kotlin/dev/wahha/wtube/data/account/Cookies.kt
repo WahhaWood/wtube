@@ -26,13 +26,21 @@ object Cookies {
      * youtube.com cookies from a Netscape cookies.txt (what browser exporters write): tab-separated
      * `domain, subdomains, path, secure, expiry, name, value`; `#HttpOnly_` marks an http-only cookie.
      */
-    fun fromNetscape(text: String): Map<String, String> = text.lineSequence()
+    fun fromNetscape(text: String, nowSeconds: Long = System.currentTimeMillis() / 1000): Map<String, String> = text.lineSequence()
         .map { it.trim().removePrefix("#HttpOnly_") }
         .filter { it.isNotEmpty() && !it.startsWith("#") }
         .mapNotNull { line ->
             val fields = line.split('\t')
+            if (fields.size != 7) return@mapNotNull null
             val domain = fields[0].trimStart('.').lowercase()
-            if (fields.size < 7 || domain != "youtube.com" && !domain.endsWith(".youtube.com")) null else fields[5] to fields[6]
+            val descendants = fields[1].equals("TRUE", ignoreCase = true)
+            // The session flattens cookies into one header used on multiple YouTube paths. A
+            // path-limited cookie cannot safely be retained in that representation.
+            val host = "www.youtube.com"
+            val expires = fields[4].toLongOrNull()
+            if (domain != host && !(descendants && domain == "youtube.com") || fields[2] != "/" ||
+                expires == null || expires < 0 || expires != 0L && expires <= nowSeconds || fields[5].isBlank()) null
+            else fields[5] to fields[6]
         }
         .toMap()
 

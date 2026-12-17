@@ -26,6 +26,7 @@ import dev.wahha.wtube.download.Downloads
 import dev.wahha.wtube.dpi.Dpi
 import dev.wahha.wtube.player.PlayQueue
 import dev.wahha.wtube.player.SleepTimer
+import dev.wahha.wtube.ui.account.WebLoginSession
 import java.io.File
 
 class WTubeApplication : Application(), SingletonImageLoader.Factory {
@@ -34,6 +35,7 @@ class WTubeApplication : Application(), SingletonImageLoader.Factory {
         // The byedpi processes (dpi/DpiService) run the native proxy and nothing of the app.
         if (processName().contains(":dpi")) return
         ErrorLog.init(this)
+        WebLoginSession.initialize(this)
         AppLanguage.init(this)
         YouTube.init(AppLanguage.systemLocale.country)
         Settings.init(this)

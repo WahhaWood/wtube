@@ -18,6 +18,7 @@ object Presets {
     private const val ASSET = "strategies.json"
     const val EVERY_MS = 24 * 60 * 60 * 1000L
     private const val TAG = "Dpi"
+    private const val MAX_BYTES = 256L * 1024
 
     private fun cache(context: Context) = File(context.filesDir, "dpi-strategies.json")
 
@@ -59,7 +60,9 @@ object Presets {
         client.newCall(request).execute().use { response ->
             if (response.code == 304 && conditional) return Refresh.Unchanged to etag
             if (!response.isSuccessful) throw IOException("HTTP ${response.code}")
-            val text = response.body.string()
+            val source = response.body.source()
+            if (source.request(MAX_BYTES + 1)) throw IOException("Preset response is too large")
+            val text = source.readUtf8()
             val list = Strategies.parse(text, BuildConfig.VERSION_CODE) ?: return Refresh.Failed to null
             val newEtag = response.header("ETag")
             if (list.version < current.version) return Refresh.Unchanged to null

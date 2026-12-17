@@ -648,7 +648,10 @@ static int on_accept(struct poolhd *pool, struct eval *val, int et)
             continue;
         }
         rval->addr = client;
-        #ifdef __linux__
+        #ifdef ANDROID_APP
+        // A partial or absent token must not retain a socket indefinitely; do not extend this deadline on reads.
+        set_timer(pool, rval, 1500);
+        #elif defined(__linux__)
         if ((params.mode & MODE_TRANSPARENT) && transp_conn(pool, rval) < 0) {
             if (!(params.mode & ~MODE_TRANSPARENT))
                 del_event(pool, rval);
@@ -896,12 +899,33 @@ static int handle_s5(struct poolhd *pool, struct eval *val,
 
 int on_request(struct poolhd *pool, struct eval *val, int et)
 {
+#ifdef ANDROID_APP
+    // Never enter any of the proxy protocols before the app's launch token is checked.
+    extern unsigned char wtube_backend_token[32];
+    if (val->wtube_auth_read < sizeof(wtube_backend_token)) {
+        if (et == POLLTIMEOUT) return -1;
+        unsigned char auth[sizeof(wtube_backend_token)];
+        size_t left = sizeof(wtube_backend_token) - val->wtube_auth_read;
+        ssize_t count = recv(val->fd, auth, left, 0);
+        if (count < 0 && (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR)) return 0;
+        if (count <= 0) return -1;
+        for (ssize_t i = 0; i < count; i++) {
+            val->wtube_auth_diff |= auth[i] ^ wtube_backend_token[val->wtube_auth_read++];
+        }
+        if (val->wtube_auth_read < sizeof(wtube_backend_token)) return 0;
+        if (val->wtube_auth_diff != 0) return -1;
+        remove_timer(pool, val);
+    }
+#endif
     union sockaddr_u dst = { 0 };
     struct buffer *buff = buff_ppop(pool, params.bfsize);
     if (!buff) {
         return -1;
     }
     ssize_t n = recv(val->fd, buff->data, buff->size, 0);
+#ifdef ANDROID_APP
+    if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR)) return 0;
+#endif
     if (n < 1) {
         if (n) uniperror("ss recv");
         return -1;
@@ -1058,6 +1082,13 @@ int listen_socket(const union sockaddr_u *srv)
         close(srvfd);
         return -1;
     }
+#ifdef ANDROID_APP
+    extern int wtube_listener_ready(int listener);
+    if (!wtube_listener_ready(srvfd)) {
+        close(srvfd);
+        return -1;
+    }
+#endif
     return srvfd;
 }
 

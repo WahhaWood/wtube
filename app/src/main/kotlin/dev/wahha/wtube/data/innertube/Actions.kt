@@ -84,15 +84,17 @@ object Actions {
      * known shape, the Library's playlist list stands in, with nothing marked as containing the video.
      */
     suspend fun playlistOptions(videoId: String, session: Session = session()): List<PlaylistOption> {
+        if (session !== Account.active) throw SessionExpiredException()
         val response = InnerTube.post(session, "playlist/get_add_to_playlist") { array("videoIds").value(videoId).end() }
+        if (session !== Account.active) throw SessionExpiredException()
         WatchParser.playlistOptions(response).takeIf { it.isNotEmpty() }?.let { return it }
         return listOf(PlaylistOption(WATCH_LATER, "", contains = false, privacy = "PRIVATE")) +
-            Feeds.playlists().items.filterIsInstance<PlaylistItem>().mapNotNull { playlist ->
+            Feeds.playlists(owner = session).items.filterIsInstance<PlaylistItem>().mapNotNull { playlist ->
                 YouTube.playlistIdOf(playlist.url)?.let { PlaylistOption(it, playlist.name, contains = false, privacy = null) }
             }
     }
 
-    suspend fun setInPlaylist(playlistId: String, videoId: String, add: Boolean) = editPlaylist(playlistId) {
+    suspend fun setInPlaylist(owner: Session, playlistId: String, videoId: String, add: Boolean) = editPlaylist(playlistId, owner = owner) {
         if (add) value("action", "ACTION_ADD_VIDEO").value("addedVideoId", videoId)
         else value("action", "ACTION_REMOVE_VIDEO_BY_VIDEO_ID").value("removedVideoId", videoId)
     }
@@ -134,8 +136,8 @@ object Actions {
     }
 
     /** A new playlist with [videoId] in it; [privacy] is PRIVATE, UNLISTED or PUBLIC. */
-    suspend fun createPlaylist(title: String, privacy: String, videoId: String) {
-        val response = write(session(), "playlist/create") {
+    suspend fun createPlaylist(owner: Session, title: String, privacy: String, videoId: String) {
+        val response = write(owner, "playlist/create") {
             value("title", title)
             value("privacyStatus", privacy)
             array("videoIds").value(videoId).end()
@@ -153,23 +155,23 @@ object Actions {
         return WatchParser.comments(response, ServiceList.YouTube.getTimeAgoParser(NewPipe.getPreferredLocalization()))
     }
 
-    suspend fun comment(createParams: String, text: String) {
-        write(session(), "comment/create_comment") {
+    suspend fun comment(owner: Session, createParams: String, text: String) {
+        write(owner, "comment/create_comment") {
             value("createCommentParams", createParams)
             value("commentText", text)
         }
     }
 
-    suspend fun reply(replyParams: String, text: String) {
-        write(session(), "comment/create_comment_reply") {
+    suspend fun reply(owner: Session, replyParams: String, text: String) {
+        write(owner, "comment/create_comment_reply") {
             value("createReplyParams", replyParams)
             value("commentText", text)
         }
     }
 
     /** Likes or unlikes a comment with the token [CommentActions][dev.wahha.wtube.data.CommentActions] holds. */
-    suspend fun commentAction(action: String) {
-        write(session(), "comment/perform_comment_action") { array("actions").value(action).end() }
+    suspend fun commentAction(owner: Session, action: String) {
+        write(owner, "comment/perform_comment_action") { array("actions").value(action).end() }
     }
 
     /** The stats URLs to report watching [videoId] with; null when signed out or the page had none. */

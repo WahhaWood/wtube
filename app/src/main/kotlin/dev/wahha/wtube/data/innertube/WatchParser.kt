@@ -3,6 +3,7 @@ package dev.wahha.wtube.data.innertube
 import com.grack.nanojson.JsonObject
 import dev.wahha.wtube.data.Comment
 import dev.wahha.wtube.data.CommentActions
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import org.schabi.newpipe.extractor.localization.TimeAgoParser
 import org.schabi.newpipe.extractor.services.youtube.YoutubeParsingHelper.getTextFromObject
 import org.schabi.newpipe.extractor.utils.Utils
@@ -122,7 +123,11 @@ object WatchParser {
         fun url(regex: Regex) = regex.find(html)?.groupValues?.get(1)?.replace(JsEscape) { m ->
             m.groupValues[1].takeIf { it.isNotEmpty() }?.toInt(16)?.toChar()?.toString() ?: "/"
         }
-        return Tracking(url(PlaybackUrl) ?: return null, url(WatchtimeUrl) ?: return null)
+        val playback = url(PlaybackUrl)?.takeIf { it.toHttpUrlOrNull()?.let(::isTrackingUrl) == true } ?: return null
+        val watchtime = url(WatchtimeUrl)?.takeIf { it.toHttpUrlOrNull()?.let(::isTrackingUrl) == true } ?: return null
+        if (playback.toHttpUrlOrNull()?.encodedPath != "/api/stats/playback" ||
+            watchtime.toHttpUrlOrNull()?.encodedPath != "/api/stats/watchtime") return null
+        return Tracking(playback, watchtime)
     }
 
     /**

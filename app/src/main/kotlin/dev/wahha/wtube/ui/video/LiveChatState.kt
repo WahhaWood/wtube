@@ -1,5 +1,7 @@
 package dev.wahha.wtube.ui.video
 
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import android.util.Log
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
@@ -71,12 +73,23 @@ class ChatState(private val source: ChatSource) {
         }
     }
 
-    fun send(text: String) {
-        if (owner == null || owner !== Account.active) return
-        val params = input?.sendParams ?: return
-        launchAction {
-            val sent = LiveChat.send(params, text)
+    var draft by mutableStateOf("")
+    var sending by mutableStateOf(false)
+        private set
+
+    fun send(text: String, result: (Boolean) -> Unit) {
+        val account = owner
+        val params = input?.sendParams
+        if (account == null || account !== Account.active || params == null || sending || ended) {
+            result(false)
+            return
+        }
+        sending = true
+        launchAction(onFailure = { sending = false; result(false) }) {
+            val sent = LiveChat.send(account, params, text)
             if (sent != null && messages.none { it.id == sent.id }) add(sent)
+            sending = false
+            result(true)
         }
     }
 
@@ -86,7 +99,7 @@ class ChatState(private val source: ChatSource) {
         var failures = 0
         while (next != null) {
             val page = try {
-                LiveChat.page(next, replay = false)
+                LiveChat.page(next, replay = false, session = owner)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -96,6 +109,8 @@ class ChatState(private val source: ChatSource) {
                 failures++
                 continue
             }
+            currentCoroutineContext().ensureActive()
+            if (owner !== Account.active) return
             error = null
             failures = 0
             val wait = page.waitMs.coerceIn(MIN_POLL_MS, MAX_POLL_MS)
@@ -134,7 +149,12 @@ class ChatState(private val source: ChatSource) {
         var first = true
         var failures = 0
 
+        val seeks = ReplaySeeks()
+
         suspend fun load(token: String, at: Long, reset: Boolean) {
+            val page = LiveChat.page(token, replay = true, offsetMs = at, session = owner)
+            currentCoroutineContext().ensureActive()
+            if (owner !== Account.active) throw CancellationException()
             if (reset) {
                 buffer.clear()
                 messages.clear()
@@ -144,7 +164,6 @@ class ChatState(private val source: ChatSource) {
                 applied = 0
                 until = -1L
             }
-            val page = LiveChat.page(token, replay = true, offsetMs = at)
             if (reset) from = at
             if (first) {
                 if (page.modes.isNotEmpty() && this.token == null) modes = page.modes
@@ -168,9 +187,13 @@ class ChatState(private val source: ChatSource) {
 
         while (true) {
             val at = position()
+            val pendingSeek = seeks.observe(at, from, until)
             try {
                 when {
-                    first || at < from - SEEK_SLACK_MS || at > until + SEEK_JUMP_MS -> load(if (first) start else seek ?: start, at, reset = true)
+                    first || pendingSeek -> {
+                        load(if (first) start else seek ?: start, at, reset = true)
+                        seeks.loaded()
+                    }
                     at > until - PREFETCH_MS && next != null -> load(next!!, at, reset = false)
                 }
                 error = null
@@ -249,8 +272,22 @@ class ChatState(private val source: ChatSource) {
         const val RETRY_MS = 3_000L
         const val REPLAY_TICK_MS = 300L
         const val PREFETCH_MS = 3_000L
-        const val SEEK_SLACK_MS = 2_000L
-        const val SEEK_JUMP_MS = 30_000L
         const val EMPTY_REPLAY_SPAN_MS = 10_000L
     }
+}
+
+/** Natural playback stepping past a terminal page does not imply a seek. Retain a seek until load succeeds. */
+internal class ReplaySeeks {
+    private var previous: Long? = null
+    private var pending = false
+
+    fun observe(at: Long, from: Long, until: Long): Boolean {
+        previous?.let { before ->
+            if (at < from - 2_000L || (at > until + 3_000L && at - before > 3_000L)) pending = true
+        }
+        previous = at
+        return pending
+    }
+
+    fun loaded() { pending = false }
 }

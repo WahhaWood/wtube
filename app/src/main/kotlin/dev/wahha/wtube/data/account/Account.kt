@@ -111,7 +111,7 @@ object Account {
         val candidate = current.copy(authUser = identity.authUser, pageId = identity.pageId, name = identity.name, avatar = identity.avatar, handle = null)
         val me = whoAmI(candidate) ?: throw SignInException()
         saving.withLock {
-            if (state.value != current) return
+            if (state.value !== current) return
             write(candidate.copy(handle = me.byline, avatar = me.avatar ?: identity.avatar))
         }
     }
@@ -126,9 +126,9 @@ object Account {
     }
 
     /** Google answered as if signed out: keep the account shown, ask to sign in again. */
-    fun expire() {
-        val current = state.value ?: return
-        if (current.expired) return
+    fun expire(expected: Session? = state.value) {
+        val current = expected ?: return
+        if (current.expired || state.value !== current) return
         Log.i("Account", "Session no longer accepted")
         // Under the lock and only if nothing changed meanwhile: a sign-out in between must not bring the session back.
         scope.launch {

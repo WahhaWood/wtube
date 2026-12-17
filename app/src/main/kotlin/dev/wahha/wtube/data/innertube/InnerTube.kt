@@ -73,9 +73,9 @@ object InnerTube {
 
     /** A stats ping of the web player; it answers 204 with no body. The URL comes from a page, so it is checked before it is signed. */
     suspend fun ping(session: Session, url: String) = withContext(Dispatchers.IO) {
-        val target = url.toHttpUrlOrNull()?.takeIf(::mayCarryAccount) ?: return@withContext
+        val target = url.toHttpUrlOrNull()?.takeIf(::isTrackingUrl) ?: return@withContext
         if (session !== Account.active || !Settings.current.value.reportWatching) return@withContext
-        execute(session, Request.Builder().url(target).get().signedBy(session).build())
+        execute(session, Request.Builder().url(target).tag(WatchTracking::class.java, WatchTracking).get().signedBy(session).build())
         Unit
     }
 
@@ -151,7 +151,7 @@ object InnerTube {
 
     /** Marks the stored session expired; a candidate still being checked at sign-in is just rejected. */
     private fun expired(session: Session): SessionExpiredException {
-        if (session === Account.session.value) Account.expire()
+        Account.expire(session)
         return SessionExpiredException()
     }
 
@@ -178,6 +178,13 @@ private val AccountDomains = listOf("youtube.com", "google.com")
 /** Whether the account's cookies may go to [url]: over TLS, to YouTube or Google themselves. */
 fun mayCarryAccount(url: HttpUrl): Boolean = url.isHttps && hostIn(url.host, AccountDomains)
 
+private object WatchTracking
+
+internal fun isTrackingUrl(url: HttpUrl): Boolean =
+    url.isHttps && url.port == 443 && url.username.isEmpty() && url.password.isEmpty() &&
+        url.host in setOf("s.youtube.com", "www.youtube.com", "m.youtube.com", "youtube.com") &&
+        url.encodedPath in setOf("/api/stats/playback", "/api/stats/watchtime")
+
 /** Whether [host] is one of [domains] or below one: `m.youtube.com` is YouTube, `notyoutube.com` is not. */
 fun hostIn(host: String?, domains: List<String>): Boolean {
     val name = host?.trimEnd('.')?.lowercase() ?: return false
@@ -191,7 +198,8 @@ fun hostIn(host: String?, domains: List<String>): Boolean {
 class AccountHeaders(private val allowed: (HttpUrl) -> Boolean = ::mayCarryAccount) : Interceptor {
     override fun intercept(chain: Interceptor.Chain): Response {
         val request = chain.request()
-        if (allowed(request.url) || Names.none { request.header(it) != null }) return chain.proceed(request)
+        val trusted = allowed(request.url) && (request.tag(WatchTracking::class.java) == null || isTrackingUrl(request.url))
+        if (trusted || Names.none { request.header(it) != null }) return chain.proceed(request)
         return chain.proceed(request.newBuilder().apply { Names.forEach(::removeHeader) }.build())
     }
 

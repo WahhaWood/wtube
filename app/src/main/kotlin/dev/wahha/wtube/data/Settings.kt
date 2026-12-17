@@ -211,6 +211,7 @@ object Settings {
 
     fun init(context: Context) {
         val store = context.applicationContext.dataStore.also { store = it }
+        Backup.prepareRecovery(context.applicationContext)
         publish(AppSettings(saveHistory = false, reportWatching = false, showDislikes = false, sponsorBlock = false, updateCheck = false))
         scope.launch {
             try {
@@ -223,6 +224,11 @@ object Settings {
             }
             mutableLoaded.value = true
             for (write in writes) write()
+        }
+        scope.launch {
+            try { Backup.recover() }
+            catch (e: CancellationException) { throw e }
+            catch (_: Exception) { Notices.show(R.string.settings_write_failed) }
         }
     }
 

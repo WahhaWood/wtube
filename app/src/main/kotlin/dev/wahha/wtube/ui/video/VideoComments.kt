@@ -54,18 +54,21 @@ class VideoComments(
     val replies = mutableStateMapOf<String, PagedList<Comment>>()
 
     private suspend fun load(page: Page?): PageOf<Comment> {
+        if (owner !== Account.active) throw CancellationException()
         if (page != null && !Feeds.isCursor(page)) return extractor(page)
         val token = if (page == null) sorts.getOrNull(sort) ?: firstToken() ?: return extractor(null) else null
         val result = try {
-            Actions.comments(token, page)
+            if (owner !== Account.active) throw CancellationException()
+            Actions.comments(token, page, owner)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            if (page != null || Account.active != null) throw e
+            if (page != null || owner != null || owner !== Account.active) throw e
             Log.w("Video", "InnerTube comments failed, extractor instead: ${errorDetail(e)}")
             ErrorLog.note("[video] InnerTube comments failed, extractor instead: ${errorDetail(e)}")
             return extractor(null)
         }
+        if (owner !== Account.active) throw CancellationException()
         if (page == null) {
             box = result.createParams
             if (result.sortTokens.isNotEmpty()) sorts = result.sortTokens
@@ -88,27 +91,54 @@ class VideoComments(
         replies[comment.id] = PagedList(scope, Comment::id) { page ->
             val at = page ?: first
             if (Feeds.isCursor(at)) {
-                Actions.comments(null, at).let { PageOf(it.comments, it.continuation?.let(Feeds::cursor)) }
+                if (owner !== Account.active) throw CancellationException()
+                val result = Actions.comments(null, at, owner)
+                if (owner !== Account.active) throw CancellationException()
+                PageOf(result.comments, result.continuation?.let(Feeds::cursor))
             } else {
                 extractor(at)
             }
         }.also { it.refresh() }
     }
 
-    fun post(text: String) {
-        if (owner == null || owner !== Account.active) return
-        val params = box ?: return
-        launchAction(R.string.comment_posted) {
-            Actions.comment(params, text)
+    var draft by mutableStateOf("")
+    private val sending = mutableStateMapOf<String?, Boolean>()
+    fun sending(id: String?) = sending[id] == true
+
+    private fun startSending(id: String?): Boolean {
+        if (sending(id)) return false
+        sending[id] = true
+        return true
+    }
+
+    fun post(text: String, result: (Boolean) -> Unit) {
+        val account = owner
+        val params = box
+        if (account == null || account !== Account.active || params == null || !startSending(null)) {
+            result(false)
+            return
+        }
+        launchAction(R.string.comment_posted, onFailure = { sending.remove(null); result(false) }) {
+            Actions.comment(account, params, text)
+            sending.remove(null)
+            result(true)
             // YouTube shows the author's fresh comment first.
             list.refresh()
         }
     }
 
-    fun reply(comment: Comment, text: String) {
-        if (owner == null || owner !== Account.active) return
-        val params = comment.actions?.replyParams ?: return
-        launchAction(R.string.reply_posted) { Actions.reply(params, text) }
+    fun reply(comment: Comment, text: String, result: (Boolean) -> Unit) {
+        val account = owner
+        val params = comment.actions?.replyParams
+        if (account == null || account !== Account.active || params == null || !startSending(comment.id)) {
+            result(false)
+            return
+        }
+        launchAction(R.string.reply_posted, onFailure = { sending.remove(comment.id); result(false) }) {
+            Actions.reply(account, params, text)
+            sending.remove(comment.id)
+            result(true)
+        }
     }
 
     fun isLiked(comment: Comment): Boolean = likes[comment.id] ?: comment.actions?.liked ?: false
@@ -120,7 +150,7 @@ class VideoComments(
         val token = (if (liked) actions.unlike else actions.like) ?: return
         launchExclusive(owner, "comment:" + comment.id, onFailure = { likes[comment.id] = liked }) {
             likes[comment.id] = !liked
-            Actions.commentAction(token)
+            Actions.commentAction(owner, token)
         }
     }
 }

@@ -551,4 +551,8 @@
     <string name="caption_unsupported">Translation unavailable for this language. Choose the original track.</string>
     <string name="caption_loading">Preparing the model and translating captions…</string>
     <string name="caption_model_failed">Translation failed. Retry or select the original in the captions menu.</string>
+    <string name="playlist_limit">Processed %1$s videos. The rest of the playlist was not included.</string>
+    <string name="downloads_delete_confirm">Delete “%1$s” from this device? This can’t be undone.</string>
+    <string name="reorder_move_up">Move up</string>
+    <string name="reorder_move_down">Move down</string>
 </resources>

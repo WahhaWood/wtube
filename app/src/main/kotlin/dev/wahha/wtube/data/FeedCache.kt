@@ -167,13 +167,14 @@ object FeedCache {
         val home = homeGeneration
         return object : ListSlot<Item> {
             private fun valid() = created == generation &&
+                (account == FeedFiles.ANONYMOUS || account == accountKey(Account.active)) &&
                 (feed != HOME || account != FeedFiles.ANONYMOUS || home == homeGeneration && History.entries.value.isNotEmpty())
 
             override val id = "$account/$feed"
 
             override suspend fun read(): Cached<Item>? = withContext(serial) {
                 if (!valid()) return@withContext null
-                files.read(account, feed)?.let { Cached(it.rows(), it.savedAt, it.playlist) }
+                files.read(account, feed)?.takeIf { valid() }?.let { Cached(it.rows(), it.savedAt, it.playlist) }
             }
 
             override fun write(items: List<Item>) {
@@ -182,7 +183,6 @@ object FeedCache {
                 scope.launch {
                     // An answer that arrives after the user left the account must not bring its folder back.
                     if (!valid()) return@launch
-                    if (account != FeedFiles.ANONYMOUS && account != accountKey(Account.active)) return@launch
                     runCatching { files.write(account, feed, items, now, playlist) }
                         .onFailure { Log.w("FeedCache", "Could not save $feed (${it.javaClass.simpleName})") }
                     fetchPictures(items)

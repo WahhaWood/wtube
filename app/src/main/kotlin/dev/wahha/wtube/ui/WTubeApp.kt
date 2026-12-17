@@ -1,5 +1,6 @@
 package dev.wahha.wtube.ui
 
+import kotlinx.coroutines.flow.first
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContentTransitionScope
 import androidx.compose.animation.EnterTransition
@@ -48,6 +49,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -146,7 +148,6 @@ import dev.wahha.wtube.ui.video.MiniPlayerHeight
 import dev.wahha.wtube.ui.video.PlayerSheet
 import dev.wahha.wtube.ui.video.PlayerSheetState
 import dev.wahha.wtube.ui.video.VideoViewModel
-import kotlinx.coroutines.launch
 import kotlinx.serialization.Serializable
 import kotlin.math.roundToInt
 
@@ -200,7 +201,11 @@ private val AxisShift = 30.dp
 
 /** [deepLink] is where a shared or opened YouTube link points; [onDeepLinkHandled] clears it. */
 @Composable
-fun WTubeApp(deepLink: LinkTarget? = null, onDeepLinkHandled: () -> Unit = {}) {
+fun WTubeApp(
+    deepLink: LinkTarget? = null,
+    onDeepLinkHandled: (LinkTarget) -> Unit = {},
+    onDeepLinkSuperseded: (LinkTarget) -> Unit = {},
+) {
     val navController = rememberNavController()
     val backStackEntry by navController.currentBackStackEntryAsState()
     val destination = backStackEntry?.destination
@@ -242,6 +247,7 @@ fun WTubeApp(deepLink: LinkTarget? = null, onDeepLinkHandled: () -> Unit = {}) {
     UpdateOffer()
     val sheet = remember { PlayerSheetState(scope) }
 
+    var navigationActions by remember { mutableIntStateOf(0) }
     val navigator = remember(navController) {
         // Opening another page tucks the video into the mini player first, as in YouTube.
         fun leaveVideo() {
@@ -250,11 +256,13 @@ fun WTubeApp(deepLink: LinkTarget? = null, onDeepLinkHandled: () -> Unit = {}) {
 
         // Pages that are one of a kind open once: a second tap does not stack another copy.
         fun go(route: Any, single: Boolean = false) {
+            navigationActions++
             leaveVideo()
             navController.navigate(route) { launchSingleTop = single }
         }
         Navigator(
             showVideo = { id, from ->
+                navigationActions++
                 if (from != null && !sheet.expanded) {
                     sheet.expandFrom(from)
                 } else {
@@ -267,6 +275,7 @@ fun WTubeApp(deepLink: LinkTarget? = null, onDeepLinkHandled: () -> Unit = {}) {
             openChannel = { url -> go(Channel(url)) },
             openPlaylist = { url -> go(Playlist(url)) },
             openSearch = {
+                navigationActions++
                 leaveVideo()
                 navController.navigateToTab(Search)
             },
@@ -277,14 +286,18 @@ fun WTubeApp(deepLink: LinkTarget? = null, onDeepLinkHandled: () -> Unit = {}) {
             openHistory = { go(HistoryRoute, single = true) },
             openStats = { go(StatsRoute, single = true) },
             openBypass = { go(BypassRoute, single = true) },
-            back = { navController.popBackStack() },
+            back = { navigationActions++; navController.popBackStack() },
         )
     }
-    // In the app's scope: a live page is looked up first, and clearing the link restarts this effect.
+    // Keep the intent pending while resolving it; a newer intent cancels the previous effect.
     LaunchedEffect(deepLink) {
         if (deepLink != null) {
-            scope.launch { navigator.open(deepLink) }
-            onDeepLinkHandled()
+            val initialPage = navController.currentBackStackEntry ?: navController.currentBackStackEntryFlow.first()
+            val initialAction = navigationActions
+            val committed = navigator.open(deepLink) {
+                navController.currentBackStackEntry === initialPage && navigationActions == initialAction
+            }
+            if (committed) onDeepLinkHandled(deepLink) else onDeepLinkSuperseded(deepLink)
         }
     }
 

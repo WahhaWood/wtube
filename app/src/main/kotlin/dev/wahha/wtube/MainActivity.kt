@@ -37,6 +37,7 @@ class MainActivity : ComponentActivity() {
     private lateinit var connection: PlayerConnection
     private lateinit var pictureInPicture: PictureInPicture
     private var deepLink by mutableStateOf<LinkTarget?>(null)
+    private var pendingUrl: String? = null
 
     /** The locale this activity's resources were made in; another one in the settings recreates it. */
     private lateinit var builtIn: Locale
@@ -57,7 +58,12 @@ class MainActivity : ComponentActivity() {
                 connection.player?.pause()
             }
         }
-        if (savedInstanceState == null) deepLink = linkOf(intent)
+        if (savedInstanceState == null) {
+            receive(intent)
+        } else {
+            val restored = savedInstanceState.getString(PENDING_LINK)
+            if (restored != null) accept(restored)
+        }
         followLanguage()
         setContent {
             if (!Settings.loaded.collectAsStateWithLifecycle().value) return@setContent
@@ -66,7 +72,11 @@ class MainActivity : ComponentActivity() {
                     LocalPlayerConnection provides connection,
                     LocalPictureInPicture provides pictureInPicture,
                 ) {
-                    WTubeApp(deepLink = deepLink, onDeepLinkHandled = { deepLink = null })
+                    WTubeApp(
+                        deepLink = deepLink,
+                        onDeepLinkHandled = ::finishLink,
+                        onDeepLinkSuperseded = ::finishLink,
+                    )
                 }
             }
         }
@@ -108,7 +118,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        linkOf(intent)?.let { deepLink = it }
+        receive(intent)
     }
 
     override fun onStart() {
@@ -130,15 +140,40 @@ class MainActivity : ComponentActivity() {
         super.onDestroy()
     }
 
-    /** A YouTube link opened with the app (VIEW) or shared to it as text (SEND). */
-    private fun linkOf(intent: Intent?): LinkTarget? {
+    override fun onSaveInstanceState(outState: Bundle) {
+        pendingUrl?.let { outState.putString(PENDING_LINK, it) }
+        super.onSaveInstanceState(outState)
+    }
+
+    /** Save only the validated target URL (not the caller's text/intent) until navigation acknowledges it. */
+    private fun receive(intent: Intent?) {
         val text = when (intent?.action) {
-            Dpi.ACTION_OPEN -> return LinkTarget.Bypass
+            Dpi.ACTION_OPEN -> {
+                accept(Dpi.ACTION_OPEN)
+                return
+            }
             Intent.ACTION_VIEW -> intent.dataString
             Intent.ACTION_SEND -> intent.getStringExtra(Intent.EXTRA_TEXT)
             else -> null
-        } ?: return null
-        val url = Regex("""https?://\S+""").find(text)?.value ?: return null
-        return YouTube.linkTarget(url)
+        } ?: return
+        LinkPattern.find(text)?.value?.let(::accept)
+    }
+
+    private fun accept(url: String) {
+        val route = if (url == Dpi.ACTION_OPEN) LinkTarget.Bypass else YouTube.linkTarget(url) ?: return
+        pendingUrl = url
+        if (deepLink != route) deepLink = route
+    }
+
+    private fun finishLink(handled: LinkTarget) {
+        if (deepLink === handled) {
+            pendingUrl = null
+            deepLink = null
+        }
+    }
+
+    private companion object {
+        const val PENDING_LINK = "wtube.pendingLink"
+        val LinkPattern = Regex("""https?://\S+""")
     }
 }

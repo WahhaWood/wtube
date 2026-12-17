@@ -64,6 +64,10 @@ struct buffer {
 
 struct eval {
     int fd;    
+#ifdef ANDROID_APP
+    uint8_t wtube_auth_read;
+    uint8_t wtube_auth_diff;
+#endif
     int index;
     unsigned long long mod_iter;
     evcb_t cb;

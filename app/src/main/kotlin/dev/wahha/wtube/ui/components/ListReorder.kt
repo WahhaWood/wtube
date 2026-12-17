@@ -26,6 +26,11 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.semantics
+import dev.wahha.wtube.R
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
@@ -81,7 +86,16 @@ class ListReorder<T> internal constructor(
     @Composable
     fun handle(rowKey: Any): Modifier {
         val haptic = LocalHapticFeedback.current
-        return Modifier.pointerInput(rowKey) {
+        val up = stringResource(R.string.reorder_move_up)
+        val down = stringResource(R.string.reorder_move_down)
+        val current = source()
+        val at = current.indexOfFirst { key(it) == rowKey }
+        return Modifier.semantics {
+            customActions = buildList {
+                if (at > 0) add(CustomAccessibilityAction(up) { moveOne(rowKey, -1) })
+                if (at >= 0 && at < current.lastIndex) add(CustomAccessibilityAction(down) { moveOne(rowKey, 1) })
+            }
+        }.pointerInput(rowKey) {
             try {
                 detectDragGestures(
                     onDragStart = {
@@ -99,6 +113,16 @@ class ListReorder<T> internal constructor(
                 if (dragged == rowKey) cancel()
             }
         }
+    }
+
+    private fun moveOne(rowKey: Any, delta: Int): Boolean {
+        if (active) return false
+        val current = source()
+        val at = current.indexOfFirst { key(it) == rowKey }
+        if (at < 0 || at + delta !in current.indices) return false
+        val before = current.getOrNull(if (delta < 0) at - 1 else at + 2)
+        onDrop(current[at], before)
+        return true
     }
 
     private fun info(): LazyListItemInfo? = state.layoutInfo.visibleItemsInfo.firstOrNull { it.key == dragged }

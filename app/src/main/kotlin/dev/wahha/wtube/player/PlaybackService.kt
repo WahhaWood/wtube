@@ -304,6 +304,9 @@ class PlaybackService : MediaSessionService() {
         // The same for a decoder opened again: one that keeps failing stays on screen instead of looping.
         private var reopened: Pair<String, Long>? = null
         private var stall: Job? = null
+        private var transientRetry: Job? = null
+        private var transientRetryId: String? = null
+        private var transientRetries = 0
 
         /** Stream links expire after some hours: refetch them once and go on from the same spot, without a button. */
         override fun onPlayerError(error: PlaybackException) {
@@ -316,7 +319,10 @@ class PlaybackService : MediaSessionService() {
                 reopenDecoder(id)
                 return
             }
-            if (!error.isExpiredLink()) return PlayQueue.fail(id)
+            if (!error.isExpiredLink()) {
+                if (error.isTransientPlaybackFailure() && retryTransient(id, error)) return
+                return PlayQueue.fail(id)
+            }
             val now = SystemClock.elapsedRealtime()
             refreshed?.let { (lastId, at) -> if (lastId == id && now - at < REFRESH_AGAIN_MS) return PlayQueue.fail(id) }
             refreshed = id to now
@@ -337,6 +343,25 @@ class PlaybackService : MediaSessionService() {
             }
         }
 
+        private fun retryTransient(id: String, error: PlaybackException): Boolean {
+            val failedItem = player.currentMediaItem ?: return false
+            if (transientRetryId != id) {
+                transientRetryId = id
+                transientRetries = 0
+            }
+            if (transientRetry?.isActive == true) return true
+            if (transientRetries >= 2) return false
+            val backoff = if (transientRetries++ == 0) 350L else 900L
+            transientRetry = scope.launch {
+                delay(backoff)
+                if (player.playerError !== error || player.currentMediaItem !== failedItem) return@launch
+                transientRetry = null
+                // prepare() retries the failed source without moving the seek position or changing playWhenReady.
+                player.prepare()
+            }
+            return true
+        }
+
         /** The system takes decoders back from an app in the background, and one can die with its surface: open it again, same spot. */
         private fun reopenDecoder(id: String) {
             val now = SystemClock.elapsedRealtime()
@@ -347,7 +372,10 @@ class PlaybackService : MediaSessionService() {
         }
 
         override fun onPlaybackStateChanged(playbackState: Int) {
-            if (playbackState == Player.STATE_READY) player.currentMediaItem?.mediaId?.let(PlayQueue::ready)
+            if (playbackState == Player.STATE_READY) {
+                transientRetries = 0
+                player.currentMediaItem?.mediaId?.let(PlayQueue::ready)
+            }
             watchStall(playbackState)
             if (playbackState != Player.STATE_ENDED) {
                 Autoplay.cancel()
@@ -432,6 +460,7 @@ class PlaybackService : MediaSessionService() {
     // the user expects of "closed". Home or the power button keep playing in the background.
     override fun onTaskRemoved(rootIntent: Intent?) {
         session?.player?.saveProgress()
+        scope.cancel()
         Autoplay.cancel()
         PlayQueue.forget()
         SleepTimer.forget()
@@ -623,4 +652,13 @@ internal fun Player.replaceExpired(failed: MediaItem, error: PlaybackException, 
     if (currentMediaItem !== failed || playerError !== error) return
     setMediaItem(fresh, currentPosition)
     prepare()
+}
+
+private fun PlaybackException.isTransientPlaybackFailure(): Boolean {
+    val http = generateSequence(cause) { it.cause }.filterIsInstance<
+        androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException
+        >().firstOrNull()
+    if (http != null) return http.responseCode in setOf(408, 500, 502, 503, 504)
+    return errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED ||
+        errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT
 }

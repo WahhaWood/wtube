@@ -26,13 +26,13 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -65,7 +65,6 @@ import dev.wahha.wtube.ui.components.ListFooter
 import dev.wahha.wtube.ui.components.LoadMoreEffect
 import dev.wahha.wtube.ui.components.LocalNavigator
 import dev.wahha.wtube.ui.components.PagedList
-import dev.wahha.wtube.ui.components.TextEntryDialog
 import dev.wahha.wtube.ui.components.Thumbnail
 import dev.wahha.wtube.ui.glass.CapsuleShape
 import dev.wahha.wtube.ui.icon.Close
@@ -197,7 +196,7 @@ fun ColumnScope.CommentsContent(
     onClose: (() -> Unit)? = null,
 ) {
     val listState = rememberLazyListState()
-    var replyTo by remember { mutableStateOf<Comment?>(null) }
+    var replyTo by remember(comments) { mutableStateOf<Comment?>(null) }
     LoadMoreEffect(listState) { comments.list.loadMore() }
     Row(verticalAlignment = Alignment.CenterVertically) {
         Text(
@@ -222,7 +221,7 @@ fun ColumnScope.CommentsContent(
             }
         }
     }
-    if (comments.box != null) CommentBox(comments::post)
+    if (comments.box != null) CommentBox(comments)
     LazyColumn(state = listState, modifier = modifier) {
         comments.list.items.forEach { comment ->
             item(key = comment.id) {
@@ -252,14 +251,27 @@ fun ColumnScope.CommentsContent(
         item(key = "footer") { ListFooter(comments.list.loading, comments.list.error, comments.list::retry, comments.list.needsMore) }
     }
     replyTo?.let { comment ->
-        TextEntryDialog(
-            title = stringResource(R.string.comment_reply_to, comment.author),
-            placeholder = stringResource(R.string.comment_reply),
-            confirm = stringResource(R.string.comment_send),
-            onDismiss = { replyTo = null },
-            onConfirm = { text ->
-                replyTo = null
-                comments.reply(comment, text)
+        var text by remember(comments, comment.id) { mutableStateOf("") }
+        val pending = comments.sending(comment.id)
+        AlertDialog(
+            onDismissRequest = { if (!pending) replyTo = null },
+            title = { Text(stringResource(R.string.comment_reply_to, comment.author)) },
+            text = {
+                ImmersiveDialog()
+                OutlinedTextField(
+                    value = text, onValueChange = { text = it }, enabled = !pending,
+                    placeholder = { Text(stringResource(R.string.comment_reply)) }, minLines = 2,
+                )
+            },
+            confirmButton = {
+                TextButton(enabled = !pending && text.isNotBlank(), onClick = {
+                    comments.reply(comment, text.trim()) { sent ->
+                        if (sent) replyTo = null
+                    }
+                }) { Text(stringResource(R.string.comment_send)) }
+            },
+            dismissButton = {
+                TextButton(enabled = !pending, onClick = { replyTo = null }) { Text(stringResource(R.string.cancel)) }
             },
         )
     }
@@ -267,9 +279,10 @@ fun ColumnScope.CommentsContent(
 
 /** The account's own comment field, at the top as in the YouTube app. */
 @Composable
-private fun CommentBox(onSend: (String) -> Unit) {
+private fun CommentBox(comments: VideoComments) {
     val session by Account.session.collectAsState()
-    var text by rememberSaveable { mutableStateOf("") }
+    val text = comments.draft
+    val pending = comments.sending(null)
     Row(
         Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 4.dp, bottom = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -278,7 +291,8 @@ private fun CommentBox(onSend: (String) -> Unit) {
         Avatar(session?.avatar, 32.dp)
         OutlinedTextField(
             value = text,
-            onValueChange = { text = it },
+            onValueChange = { comments.draft = it },
+            enabled = !pending,
             placeholder = { Text(stringResource(R.string.comment_placeholder), style = MaterialTheme.typography.bodyMedium) },
             textStyle = MaterialTheme.typography.bodyMedium.copy(color = MaterialTheme.colorScheme.onSurface),
             maxLines = 4,
@@ -286,10 +300,11 @@ private fun CommentBox(onSend: (String) -> Unit) {
         )
         IconButton(
             onClick = {
-                onSend(text.trim())
-                text = ""
+                comments.post(text.trim()) { sent ->
+                    if (sent) comments.draft = ""
+                }
             },
-            enabled = text.isNotBlank(),
+            enabled = !pending && text.isNotBlank(),
         ) {
             Icon(WIcons.Send, contentDescription = stringResource(R.string.comment_send))
         }

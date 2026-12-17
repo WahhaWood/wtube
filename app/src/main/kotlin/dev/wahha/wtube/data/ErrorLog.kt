@@ -67,8 +67,8 @@ object ErrorLog {
 
     suspend fun clear(context: Context) = withContext(Dispatchers.IO) {
         writer.submit {
-            listOfNotNull(events, crashes, File(context.cacheDir, "logs/wtube-log.txt")).forEach {
-                check(!it.exists() || it.delete())
+            listOfNotNull(events, crashes, File(context.cacheDir, "logs")).forEach {
+                check(!it.exists() || if (it.isDirectory) it.deleteRecursively() else it.delete())
             }
         }.get()
     }
@@ -101,7 +101,16 @@ object ErrorLog {
             appendLine("== Bypass ==")
             append(bypass)
         }
-        File(context.cacheDir, "logs").apply { mkdirs() }.resolve("wtube-log.txt").apply { writeText(redact(text)) }
+        val folder = File(context.cacheDir, "logs").apply { mkdirs() }
+        val cutoff = System.currentTimeMillis() - 7L * 24 * 60 * 60 * 1000
+        folder.listFiles()?.filter { it.isFile && it.name.startsWith("wtube-log") && it.lastModified() < cutoff }
+            ?.forEach { it.delete() }
+        File.createTempFile("wtube-log-", ".txt", folder).also { output ->
+            try { output.writeText(redact(text)) } catch (e: Exception) {
+                output.delete()
+                throw e
+            }
+        }
     }
 
     private val StreamLink = Regex("""https?://[^\s"'<>]*googlevideo\.com[^\s"'<>]*""")

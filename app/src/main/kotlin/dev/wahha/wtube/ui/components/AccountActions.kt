@@ -31,14 +31,15 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.wahha.wtube.R
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.wahha.wtube.data.account.Account
 import dev.wahha.wtube.data.account.Session
 import dev.wahha.wtube.data.innertube.Actions
@@ -50,6 +51,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.first
 import kotlin.coroutines.cancellation.CancellationException
 
 // Account writes outlive the sheet or screen that started them: closing it must not cancel a like halfway.
@@ -117,28 +120,42 @@ fun SubscribeButton(subscribed: Boolean, channelName: String, onChange: (Boolean
     }
 }
 
+// Shared across sheets: reopening while an edit is pending must not fetch or reapply stale membership.
+private data class PendingMembership(val session: Session, val video: String, val playlist: String)
+private var pendingMemberships by mutableStateOf(emptySet<PendingMembership>())
+
 /** "Save to…": the account's playlists with a tick where the video already is, and a new playlist. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SaveSheet(videoId: String, onDismiss: () -> Unit) {
-    val scope = rememberCoroutineScope()
-    var options by remember { mutableStateOf<List<PlaylistOption>?>(null) }
-    var error by remember { mutableStateOf<Throwable?>(null) }
-    var creating by remember { mutableStateOf(false) }
+    val session by Account.session.collectAsStateWithLifecycle()
+    val owner = remember(videoId) { Account.active }
+    if (owner == null || session !== owner) {
+        LaunchedEffect(videoId, session) { onDismiss() }
+        return
+    }
+    var options by remember(videoId, owner) { mutableStateOf<List<PlaylistOption>?>(null) }
+    var error by remember(videoId, owner) { mutableStateOf<Throwable?>(null) }
+    var creating by remember(videoId, owner) { mutableStateOf(false) }
+    var loadCount by remember(videoId, owner) { mutableStateOf(0) }
     val watchLater = stringResource(R.string.library_watch_later)
     fun load() {
         error = null
-        scope.launch {
-            try {
-                options = Actions.playlistOptions(videoId)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                error = e
-            }
+        loadCount++
+    }
+    LaunchedEffect(videoId, owner, loadCount) {
+        try {
+            snapshotFlow { pendingMemberships.none { it.session === owner && it.video == videoId } }.first { it }
+            if (Account.active !== owner) return@LaunchedEffect
+            val loaded = Actions.playlistOptions(videoId, owner)
+            kotlinx.coroutines.currentCoroutineContext().ensureActive()
+            if (Account.active === owner) options = loaded
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            if (Account.active === owner) error = e
         }
     }
-    LaunchedEffect(videoId) { load() }
 
     AppSheet(onDismissRequest = onDismiss) {
         Text(
@@ -151,16 +168,25 @@ fun SaveSheet(videoId: String, onDismiss: () -> Unit) {
             list != null -> LazyColumn(Modifier.heightIn(max = 420.dp)) {
                 items(list, key = { it.id }) { option ->
                     val title = if (option.id == Actions.WATCH_LATER) watchLater else option.title
+                    val entry = PendingMembership(owner, videoId, option.id)
                     Row(
                         Modifier.fillMaxWidth()
-                            .clickable {
-                                val add = !option.contains
+                            .clickable(enabled = entry !in pendingMemberships) {
+                                if (Account.active !== owner || entry in pendingMemberships) return@clickable
+                                pendingMemberships = pendingMemberships + entry
+                                val add = !(options?.firstOrNull { it.id == option.id }?.contains ?: option.contains)
                                 fun mark(contains: Boolean) {
                                     options = options?.map { if (it.id == option.id) it.copy(contains = contains) else it }
                                 }
                                 mark(add)
-                                launchAction(if (add) R.string.saved_to else R.string.removed_from, title, onFailure = { mark(!add) }) {
-                                    Actions.setInPlaylist(option.id, videoId, add)
+                                launchAction(if (add) R.string.saved_to else R.string.removed_from, title, onFailure = {
+                                    if (Account.active === owner) mark(!add)
+                                }) {
+                                    try {
+                                        Actions.setInPlaylist(owner, option.id, videoId, add)
+                                    } finally {
+                                        pendingMemberships = pendingMemberships - entry
+                                    }
                                 }
                             }
                             .padding(horizontal = 12.dp, vertical = 2.dp),
@@ -190,7 +216,7 @@ fun SaveSheet(videoId: String, onDismiss: () -> Unit) {
             onCreate = { title, privacy ->
                 creating = false
                 onDismiss()
-                launchAction(R.string.playlist_created, title) { Actions.createPlaylist(title, privacy, videoId) }
+                if (Account.active === owner) launchAction(R.string.playlist_created, title) { Actions.createPlaylist(owner, title, privacy, videoId) }
             },
         )
     }

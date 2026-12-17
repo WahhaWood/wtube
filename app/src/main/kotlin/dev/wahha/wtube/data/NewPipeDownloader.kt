@@ -31,6 +31,7 @@ class NewPipeDownloader(private val client: () -> OkHttpClient) : Downloader() {
         val call = (clientOverride.get() ?: client()).newCall(builder.build())
         onCall.get()?.invoke(call)
         call.execute().use { response ->
+            if (response.code in 502..504 && onCall.get() != null) throw ExtractionHttpFailure(response.code)
             if (response.code == 429) throw ReCaptchaException("reCaptcha Challenge requested", request.url())
             return Response(
                 response.code,
@@ -57,3 +58,5 @@ class NewPipeDownloader(private val client: () -> OkHttpClient) : Downloader() {
         internal val replay = ThreadLocal<EarlyStreams?>()
     }
 }
+
+internal class ExtractionHttpFailure(val status: Int) : java.io.IOException("YouTube HTTP $status")

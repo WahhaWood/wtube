@@ -98,6 +98,8 @@ private val translations = object : LinkedHashMap<String, String>(4, 0.75f, true
     override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, String>) = size > 3
 }
 
+private const val MAX_CAPTION_BYTES = 4L * 1024 * 1024
+
 private fun fetchTrack(url: String): String {
     repeat(FETCH_ATTEMPTS) { attempt ->
         if (attempt > 0) {
@@ -113,11 +115,16 @@ private fun fetchTrack(url: String): String {
         val vtt = runCatching {
             val request = Request.Builder().url(url).header("User-Agent", Http.USER_AGENT).build()
             Http.client.newCall(request).execute().use { response ->
-                val body = response.body.string().trimStart('\uFEFF')
+                val source = response.body.source()
+                if (source.request(MAX_CAPTION_BYTES + 1)) {
+                    final = true
+                    return@use null
+                }
+                val body = source.readUtf8().trimStart('\uFEFF')
                 if (response.isSuccessful && body.startsWith("WEBVTT")) body else {
                     // Only a 429 or a server error may go through on another try.
                     final = response.code in 400..499 && response.code != 429
-                    Log.w("WTubeSubtitles", "Caption track refused (try ${attempt + 1}): HTTP ${response.code}, ${body.length} chars: ${body.take(60).replace('\n', ' ')}")
+                    Log.w("WTubeSubtitles", "Caption track refused (try ${attempt + 1}): HTTP ${response.code}, ${body.length} chars")
                     null
                 }
             }

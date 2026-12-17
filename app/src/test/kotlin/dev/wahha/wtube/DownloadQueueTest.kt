@@ -5,16 +5,21 @@ import dev.wahha.wtube.download.Download
 import dev.wahha.wtube.download.DownloadState
 import dev.wahha.wtube.download.Downloads
 import dev.wahha.wtube.download.afterRestart
+import dev.wahha.wtube.download.afterWorkerStopped
+import dev.wahha.wtube.download.completedArtifact
 import dev.wahha.wtube.download.arranged
 import dev.wahha.wtube.download.nextInQueue
+import dev.wahha.wtube.download.ownsRun
 import dev.wahha.wtube.download.pausing
 import dev.wahha.wtube.download.queueEnd
+import dev.wahha.wtube.download.savedMetadata
 import dev.wahha.wtube.download.unpausing
 import dev.wahha.wtube.download.waitingInOrder
 import dev.wahha.wtube.download.withMoved
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.Json
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -142,4 +147,40 @@ class DownloadQueueTest {
         val saved = listOf(download("a", DownloadState.PAUSED, addedAt = 1, order = 4))
         assertEquals(saved, json.decodeFromString(ListSerializer(Download.serializer()), json.encodeToString(ListSerializer(Download.serializer()), saved)))
     }
+    @Test fun stoppingAnOldWorkerDoesNotRequeueASuccessorOrAPausedDownload() {
+        val old = download("a", DownloadState.RUNNING, addedAt = 1).copy(workerId = 1, runToken = 4)
+        val paused = download("p", DownloadState.PAUSED, addedAt = 2).copy(workerId = 1, runToken = 3)
+        val queued = listOf(old, paused).afterWorkerStopped(1)
+        assertEquals(DownloadState.QUEUED, queued[0].state)
+        assertEquals(0L, queued[0].runToken)
+        assertEquals(paused, queued[1])
+
+        // The successor reuses old staging files (addedAt), never the old claim.
+        val newer = queued[0].copy(state = DownloadState.RUNNING, workerId = 2, runToken = 5)
+        assertEquals(newer, listOf(newer).afterWorkerStopped(1).single())
+        assertFalse(old.ownsRun(newer))
+        assertFalse(old.ownsRun(queued[0]))
+        assertFalse(old.ownsRun(old.copy(state = DownloadState.PAUSED)))
+        assertTrue(newer.ownsRun(newer))
+    }
+
+    @Test fun failedReplacementRetainsPreviouslyCompletedMetadataAcrossRestart() {
+        val done = download("id", DownloadState.DONE, addedAt = 1).copy(bytes = 600, total = 600)
+        val failed = done.copy(
+            video = done.video.copy(title = "replacement"), quality = 1080, state = DownloadState.FAILED,
+            bytes = 9, total = 1200, addedAt = 2, error = "offline", previous = done.savedMetadata(), workerId = 3, runToken = 7,
+        )
+        val json = Json { ignoreUnknownKeys = true }
+        val serializer = ListSerializer(Download.serializer())
+        val restored = json.decodeFromString(serializer, json.encodeToString(serializer, listOf(failed))).single()
+        val playable = restored.completedArtifact()!!
+        assertEquals(DownloadState.DONE, playable.state)
+        assertEquals(done.video, playable.video)
+        assertEquals(720, playable.quality)
+        assertEquals(600L, playable.bytes)
+        assertEquals(done.file, playable.file)
+        assertEquals(0L, restored.runToken)
+        assertFalse(failed.ownsRun(restored))
+    }
+
 }

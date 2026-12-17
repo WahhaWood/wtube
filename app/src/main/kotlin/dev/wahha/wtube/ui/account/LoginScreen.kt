@@ -1,6 +1,7 @@
 package dev.wahha.wtube.ui.account
 
 import android.annotation.SuppressLint
+import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.util.Log
@@ -8,6 +9,7 @@ import android.view.ViewGroup
 import android.webkit.CookieManager
 import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebResourceRequest
+import android.webkit.WebSettings
 import android.webkit.WebStorage
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -63,7 +65,6 @@ import dev.wahha.wtube.data.account.Account
 import dev.wahha.wtube.data.account.Cookies
 import dev.wahha.wtube.data.account.SignInException
 import dev.wahha.wtube.data.errorDetail
-import dev.wahha.wtube.data.innertube.hostIn
 import dev.wahha.wtube.data.readLimited
 import dev.wahha.wtube.dpi.Dpi
 import dev.wahha.wtube.ui.components.LocalNavigator
@@ -77,6 +78,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
 // As SimpMusic signs in: Google's own sign-in page, continuing to YouTube once done.
 // Google's pages speak the interface language.
@@ -108,7 +110,6 @@ fun LoginScreen() {
         scope.launch {
             try {
                 Account.signIn(cookies)
-                clearWebSession()
                 nav.back()
             } catch (e: CancellationException) {
                 throw e
@@ -159,6 +160,7 @@ private fun LoginWebView(onSignedIn: (Map<String, String>) -> Unit, onGone: () -
     var webView by remember { mutableStateOf<WebView?>(null) }
     // The cookie wipe and the proxy answer later: after the screen is gone they must not reopen the proxy or load a page.
     val disposed = remember { booleanArrayOf(false) }
+    val rendererGone = remember { booleanArrayOf(false) }
     AndroidView(
         modifier = Modifier.fillMaxSize().imePadding().navigationBarsPadding(),
         factory = { context ->
@@ -166,6 +168,7 @@ private fun LoginWebView(onSignedIn: (Map<String, String>) -> Unit, onGone: () -
                 layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
                 settings.javaScriptEnabled = true
                 settings.domStorageEnabled = true
+                settings.mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
                 settings.allowFileAccess = false
                 settings.allowContentAccess = false
                 @Suppress("DEPRECATION")
@@ -177,16 +180,22 @@ private fun LoginWebView(onSignedIn: (Map<String, String>) -> Unit, onGone: () -
                     override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
                         if (!request.isForMainFrame) return false
                         val url = request.url
-                        if (url.scheme == "https" && isSignInHost(url.host)) return false
-                        if (url.scheme == "http" || url.scheme == "https") {
+                        if (isSignInOrigin(url)) return false
+                        if (request.hasGesture() && url.scheme == "https") {
                             runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, url)) }
                         }
                         return true
                     }
 
+                    // Some main-frame loads (including POST) skip shouldOverrideUrlLoading.
+                    override fun onPageStarted(view: WebView, url: String, favicon: android.graphics.Bitmap?) {
+                        if (!isSignInOrigin(Uri.parse(url))) view.stopLoading()
+                    }
+
                     // A killed or crashed renderer would take the whole app down unless handled: leave the screen,
                     // whose disposal destroys this WebView, and sign-in can simply be started again.
                     override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
+                        rendererGone[0] = true
                         ErrorLog.note("[login] web page renderer gone, crashed=${detail.didCrash()}")
                         onGone()
                         return true
@@ -194,16 +203,15 @@ private fun LoginWebView(onSignedIn: (Map<String, String>) -> Unit, onGone: () -
 
                     override fun onPageFinished(view: WebView, url: String) {
                         // No flag for "taken": a failed check must let a later page try again; signIn skips while busy.
-                        if (!isYouTubeHome(url)) return
+                        if (disposed[0] || rendererGone[0] || view.url != url || !isYouTubeHome(url)) return
                         val cookies = Cookies.parse(CookieManager.getInstance().getCookie(Cookies.ORIGIN).orEmpty())
                         // Google sets the signing cookie on its way back; a page without it is not signed in yet.
                         if (Cookies.canSign(cookies)) onSignedIn(cookies)
                     }
                 }
                 // Start from a clean browser: no half-finished sign-in or other account left from before.
-                WebStorage.getInstance().deleteAllData()
-                CookieManager.getInstance().removeAllCookies {
-                    if (disposed[0]) return@removeAllCookies
+                WebLoginSession.begin {
+                    if (disposed[0]) return@begin
                     // Through the blocking bypass when it runs: the WebView does not use the app's OkHttp.
                     if (WebViewFeature.isFeatureSupported(WebViewFeature.PROXY_OVERRIDE)) {
                         val proxy = Dpi.webViewProxy()
@@ -212,7 +220,7 @@ private fun LoginWebView(onSignedIn: (Map<String, String>) -> Unit, onGone: () -
                             ProxyController.getInstance().setProxyOverride(config, ContextCompat.getMainExecutor(context)) {
                                 if (!disposed[0]) loadUrl(loginUrl())
                             }
-                            return@removeAllCookies
+                            return@begin
                         }
                     }
                     loadUrl(loginUrl())
@@ -227,38 +235,40 @@ private fun LoginWebView(onSignedIn: (Map<String, String>) -> Unit, onGone: () -
             if (WebViewFeature.isFeatureSupported(WebViewFeature.PROXY_OVERRIDE)) {
                 ProxyController.getInstance().clearProxyOverride({}, {})
             }
-            // Leaving without a sign-in (back, an error) must not leave Google's cookies in the browser profile.
-            clearWebSession()
             webView?.apply {
-                // Pages and the back list of Google's sign-in stay out of the app's files too.
-                clearCache(true)
-                clearHistory()
+                if (!rendererGone[0]) {
+                    stopLoading()
+                    // Pages and the back list of Google's sign-in stay out of the app's files too.
+                    clearCache(true)
+                    clearHistory()
+                }
                 destroy()
             }
             webView = null
+            clearWebSession()
         }
     }
 }
 
-private val LoginDomains = listOf("google.com", "youtube.com", "gstatic.com")
+// Audited login endpoints, including known regional cookie hand-off hosts.
+private val LoginHosts = setOf(
+    "accounts.google.com", "myaccount.google.com", "www.google.com", "google.com",
+    "accounts.youtube.com", "www.youtube.com", "m.youtube.com", "youtube.com",
+    "ssl.gstatic.com", "www.gstatic.com",
+    "accounts.google.com.ua", "accounts.google.ru", "accounts.google.co.uk",
+    "accounts.google.de", "accounts.google.com.br", "www.google.de", "google.com.br",
+)
 
-/**
- * Where Google's sign-in may take the page. Besides [LoginDomains], Google sets the session on the country's own
- * domain too (`accounts.google.com.ua/accounts/SetSID` for a Ukrainian SIM): `google.<country>`, `google.com.<country>`
- * and `google.co.<country>`. Sending that step to the browser left the sign-in half done.
- */
-internal fun isSignInHost(host: String?): Boolean {
-    if (hostIn(host, LoginDomains)) return true
-    val labels = host?.trimEnd('.')?.lowercase()?.split('.') ?: return false
-    val google = labels.lastIndexOf("google").takeIf { it >= 0 } ?: return false
-    val suffix = labels.drop(google + 1)
-    val country = suffix.lastOrNull()?.takeIf { it.length == 2 && it.all(Char::isLetter) } ?: return false
-    return suffix.size == 1 || suffix.size == 2 && suffix[0] in setOf("com", "co")
+internal fun isSignInHost(host: String?): Boolean = host?.lowercase() in LoginHosts
+
+internal fun isSignInOrigin(uri: Uri): Boolean {
+    val url = uri.toString().toHttpUrlOrNull() ?: return false
+    return url.isHttps && url.port == 443 && url.username.isEmpty() && url.password.isEmpty() && isSignInHost(url.host)
 }
 
 private fun isYouTubeHome(url: String): Boolean {
     val uri = Uri.parse(url)
-    return uri.scheme == "https" && uri.host in setOf("www.youtube.com", "m.youtube.com", "youtube.com") && uri.path?.startsWith("/signin") != true
+    return isSignInOrigin(uri) && uri.host in setOf("www.youtube.com", "m.youtube.com", "youtube.com") && uri.path?.startsWith("/signin") != true
 }
 
 @Composable
@@ -308,8 +318,59 @@ private fun CookiePaste(busy: Boolean, onSubmit: (Map<String, String>) -> Unit) 
 }
 
 /** Forgets everything the sign-in page stored, so the session lives only in the encrypted store. */
-fun clearWebSession() {
-    // flush() only after the removal is done, or the old cookies are written to disk.
-    CookieManager.getInstance().removeAllCookies { CookieManager.getInstance().flush() }
-    WebStorage.getInstance().deleteAllData()
+fun clearWebSession() = WebLoginSession.clear()
+
+/** Compose disposal is not guaranteed on process death. Mark the profile before loading the first page. */
+object WebLoginSession {
+    private const val PROFILE = "sign-in-web-profile"
+    private const val DIRTY = "needsCleanup"
+    private var app: Context? = null
+    private var generation = 0L
+    private var erasing = false
+    private var afterErase: (() -> Unit)? = null
+
+    fun initialize(context: Context) {
+        app = context.applicationContext
+        if (preferences()?.getBoolean(DIRTY, false) == true) {
+            runCatching {
+                WebView(context).apply {
+                    clearCache(true)
+                    destroy()
+                }
+                clear()
+            }.onFailure { ErrorLog.note("[login] interrupted profile cleanup will retry") }
+        }
+    }
+
+    fun begin(ready: () -> Unit) {
+        val prefs = preferences() ?: return
+        if (!prefs.edit().putBoolean(DIRTY, true).commit()) return
+        val token = ++generation
+        erase { if (token == generation) ready() }
+    }
+
+    fun clear() {
+        val prefs = preferences() ?: return
+        val token = ++generation
+        erase { if (token == generation) prefs.edit().remove(DIRTY).apply() }
+    }
+
+    // Recovery, dismissal and a replacement login can overlap. Only the latest request may open
+    // a page or clear the marker, after the in-flight wipe completes.
+    private fun erase(done: () -> Unit) {
+        afterErase = done
+        if (erasing) return
+        erasing = true
+        WebStorage.getInstance().deleteAllData()
+        val cookies = CookieManager.getInstance()
+        cookies.removeAllCookies {
+            cookies.flush()
+            erasing = false
+            val callback = afterErase
+            afterErase = null
+            callback?.invoke()
+        }
+    }
+
+    private fun preferences() = app?.getSharedPreferences(PROFILE, Context.MODE_PRIVATE)
 }

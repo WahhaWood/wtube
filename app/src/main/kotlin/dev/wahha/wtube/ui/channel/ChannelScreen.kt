@@ -36,6 +36,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -105,6 +106,9 @@ import dev.wahha.wtube.ui.icon.WIcons
 import dev.wahha.wtube.ui.video.openWebLink
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.ensureActive
 import org.schabi.newpipe.extractor.Page
 import org.schabi.newpipe.extractor.channel.tabs.ChannelTabs
 import org.schabi.newpipe.extractor.exceptions.ContentNotAvailableException
@@ -147,6 +151,7 @@ class ChannelViewModel(private val url: String) : ViewModel() {
     var subscribed by mutableStateOf<Boolean?>(null)
         private set
     private val lists = mutableMapOf<String, PagedList<Item>>()
+    private var searchList by mutableStateOf<PagedList<Item>?>(null)
 
     val list: PagedList<Item>?
         get() = when (section) {
@@ -154,10 +159,7 @@ class ChannelViewModel(private val url: String) : ViewModel() {
             ChannelSection.MEMBERS -> details?.id?.let { id ->
                 paged("members") { page -> if (page == null) Channels.membersVideos(id) else Feeds.more(page) }
             }
-            ChannelSection.SEARCH -> searched?.let { query ->
-                val id = details?.id ?: return null
-                paged("search:$query") { page -> if (page == null) Channels.search(id, query) else Feeds.more(page) }
-            }
+            ChannelSection.SEARCH -> searchList
             ChannelSection.TAB -> tab?.let { t ->
                 // Latest is the extractor's list; the others come from YouTube's chips.
                 val token = extras?.videoSorts?.getOrNull(videoSort)?.token?.takeIf { t.kind == ChannelTabs.VIDEOS && videoSort > 0 }
@@ -183,7 +185,27 @@ class ChannelViewModel(private val url: String) : ViewModel() {
 
     init {
         load()
+        viewModelScope.launch {
+            combine(Account.session, snapshotFlow { details?.id }) { session, id -> session to id }
+                .collectLatest { (session, id) ->
+                    owner = session?.takeUnless { it.expired }
+                    subscribed = null
+                    val account = owner ?: return@collectLatest
+                    if (id == null) return@collectLatest
+                    try {
+                        val value = Actions.subscribed(id, account)
+                        kotlinx.coroutines.currentCoroutineContext().ensureActive()
+                        if (Account.active === account) subscribed = value
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                        // The public channel stays available when account state could not load.
+                    }
+                }
+        }
     }
+
+    fun subscribedFor(session: Session?): Boolean? = subscribed.takeIf { owner === session }
 
     fun load() {
         error = null
@@ -193,8 +215,6 @@ class ChannelViewModel(private val url: String) : ViewModel() {
                     details = it
                     tab = it.tabs.firstOrNull()
                     launch { extras = runCatching { Channels.extras(it.id) }.getOrNull() }
-                    owner = Account.active
-                    subscribed = runCatching { Actions.subscribed(it.id, owner) }.getOrNull()
                 }
                 .onFailure { error = it }
         }
@@ -204,7 +224,7 @@ class ChannelViewModel(private val url: String) : ViewModel() {
         val channel = details?.id ?: return
         val account = owner ?: return
         val before = subscribed ?: return
-        launchExclusive(account, "channel:$channel", onFailure = { subscribed = before }) {
+        launchExclusive(account, "channel:$channel", onFailure = { if (owner === account && Account.active === account) subscribed = before }) {
             subscribed = subscribe
             Actions.subscribe(channel, subscribe, account)
         }
@@ -228,7 +248,13 @@ class ChannelViewModel(private val url: String) : ViewModel() {
     }
 
     fun search(query: String) {
-        searched = query.trim().takeIf { it.isNotEmpty() } ?: return
+        val term = query.trim().takeIf { it.isNotEmpty() } ?: return
+        val id = details?.id ?: return
+        searchList?.clear()
+        searched = term
+        searchList = PagedList(viewModelScope, Item::url) { page ->
+            if (page == null) Channels.search(id, term) else Feeds.more(page)
+        }.also { it.refresh() }
     }
 
     fun openAbout() {
@@ -276,6 +302,7 @@ fun ChannelScreen(url: String) {
     val side = gridSide()
     val grid = LocalWindowLayout.current.grid
     val settings by Settings.current.collectAsStateWithLifecycle()
+    val session by Account.session.collectAsStateWithLifecycle()
     val context = LocalContext.current
 
     Box(Modifier.fillMaxSize()) {
@@ -289,7 +316,7 @@ fun ChannelScreen(url: String) {
                     bottom = systemBottom() + LocalBottomInset.current,
                 ),
             ) {
-                fullRow(key = "header") { Box(Modifier.bleed(side)) { Header(details, vm.subscribed, vm::subscribe) } }
+                fullRow(key = "header") { Box(Modifier.bleed(side)) { Header(details, vm.subscribedFor(session), vm::subscribe) } }
                 fullRow(key = "tabs") {
                     LazyRow(
                         contentPadding = PaddingValues(horizontal = 16.dp),

@@ -1,28 +1,63 @@
 name: Release
 
-# A tag v<version> builds the signed APK and publishes it with the tag's message as the notes.
+# Run this reviewed workflow from protected main. Configure the 'release' Environment in GitHub:
+# required independent reviewer, prevent self-review, protected main only, and keep both signing
+# secrets there (not as repository secrets). The APK build never receives the keystore.
 on:
-  push:
-    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing version tag on protected main (for example v0.32.0)
+        type: string
+        required: true
 
-permissions:
-  contents: write
-  id-token: write
-  attestations: write
+permissions: {}
+concurrency:
+  group: wtube-release
+  cancel-in-progress: false
 
 jobs:
-  verify:
+  build:
+    if: github.ref == 'refs/heads/main'
     permissions:
       contents: read
-    uses: ./.github/workflows/ci.yml
-  release:
-    needs: verify
     runs-on: ubuntu-latest
     timeout-minutes: 40
+    outputs:
+      sha256: ${{ steps.stage.outputs.sha256 }}
+      revision: ${{ steps.verify.outputs.revision }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 0
+          persist-credentials: false
+      - name: Check tag, protected-main ancestry, and published version codes
+        id: verify
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          COMMIT=$(git rev-parse --verify "refs/tags/$TAG^{commit}")
+          git merge-base --is-ancestor "$COMMIT" "$GITHUB_SHA"
+          FILE=app/build.gradle.kts
+          version_code() { git show "$1:$FILE" | sed -n 's/.*versionCode = \([0-9]*\).*/\1/p'; }
+          NAME=$(git show "$COMMIT:$FILE" | sed -n 's/.*versionName = "\(.*\)".*/\1/p')
+          CODE=$(version_code "$COMMIT")
+          [[ "$TAG" == "v$NAME" && "$CODE" =~ ^[1-9][0-9]*$ ]]
+          PUBLISHED=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases" --jq '.[] | select((.draft | not) and (.prerelease | not)) | .tag_name')
+          while IFS= read -r prior; do
+            [[ -n "$prior" ]] || continue
+            [[ "$prior" != "$TAG" ]] || { echo "Tag already published"; exit 1; }
+            [[ "$prior" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "Unexpected published stable release: $prior"; exit 1; }
+            PRIOR_COMMIT=$(git rev-parse --verify "refs/tags/$prior^{commit}")
+            PREV_CODE=$(version_code "$PRIOR_COMMIT")
+            [[ "$PREV_CODE" =~ ^[1-9][0-9]*$ && "$CODE" -gt "$PREV_CODE" ]] ||
+              { echo "versionCode $CODE is not above published $prior ($PREV_CODE)"; exit 1; }
+          done <<< "$PUBLISHED"
+          git checkout --detach "$COMMIT"
+          echo "revision=$COMMIT" >> "$GITHUB_OUTPUT"
       - uses: actions/setup-java@b843ebf9b913146b38da2eaa7aeddf76074ae1ad # v6
         with:
           distribution: temurin
@@ -32,56 +67,98 @@ jobs:
           packages: platforms;android-37.0 build-tools;36.0.0 ndk;29.0.14206865 cmake;3.22.1
       - uses: gradle/actions/setup-gradle@07d1f8453baaff67fb503883367f8b13e6158a54 # v6
         with:
-          # A cache written by another workflow must not feed the build that gets signed.
           cache-disabled: true
-      - name: Tag matches the version
-        run: |
-          TAG="${GITHUB_REF_NAME}"
-          NAME=$(sed -n 's/.*versionName = "\(.*\)".*/\1/p' app/build.gradle.kts)
-          CODE=$(sed -n 's/.*versionCode = \([0-9]*\).*/\1/p' app/build.gradle.kts)
-          [ "$TAG" = "v$NAME" ] || { echo "Tag $TAG does not match versionName $NAME"; exit 1; }
-          # The release this one follows in history, not the highest tag anywhere; none on the first release.
-          PREV=$(git describe --tags --abbrev=0 --match 'v*' "$TAG^" 2>/dev/null) || { echo "No earlier release"; exit 0; }
-          PREV_CODE=$(git show "$PREV:app/build.gradle.kts" | sed -n 's/.*versionCode = \([0-9]*\).*/\1/p')
-          [ "$CODE" -gt "$PREV_CODE" ] || { echo "versionCode $CODE is not above $PREV_CODE ($PREV)"; exit 1; }
-      # Before the key is on disk: the tests run code from the repository.
-      - name: Unit tests (offline)
-        run: ./gradlew testDebugUnitTest -Poffline
-      - name: Signing key
+      - name: Validate exact tagged code and build the unsigned APK
+        run: ./gradlew --dependency-verification strict spotlessCheck testDebugUnitTest lintDebug assembleDebug assembleRelease assembleDebugAndroidTest :baselineprofile:assemble -Poffline
+      - name: Stage unsigned artifact
+        id: stage
         env:
-          KEYSTORE_BASE64: ${{ secrets.WTUBE_KEYSTORE_BASE64 }}
-          KEYSTORE_PASSWORD: ${{ secrets.WTUBE_KEYSTORE_PASSWORD }}
+          TAG: ${{ inputs.tag }}
         run: |
-          echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/wtube-release.jks"
-          mkdir -p ~/.gradle
-          {
-            echo "wtube.keystore=$RUNNER_TEMP/wtube-release.jks"
-            # .properties reads a backslash as an escape.
-            echo "wtube.keystore.password=${KEYSTORE_PASSWORD//\\/\\\\}"
-          } >> ~/.gradle/gradle.properties
-      - name: Release build
-        run: ./gradlew assembleRelease -Poffline
-      - name: Check the signature
+          set -euo pipefail
+          mkdir stage
+          cp app/build/outputs/apk/release/app-release-unsigned.apk stage/unsigned.apk
+          git tag -l --format='%(contents)' "$TAG" > stage/notes.md
+          [ -s stage/notes.md ] || git log -1 --format=%B > stage/notes.md
+          echo "sha256=$(sha256sum stage/unsigned.apk | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: unsigned-release
+          path: stage/
+          if-no-files-found: error
+          retention-days: 2
+
+  publish:
+    needs: build
+    if: github.ref == 'refs/heads/main'
+    environment: release
+    permissions:
+      actions: read
+      contents: write
+      id-token: write
+      attestations: write
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      # No checkout, Gradle, project scripts, or project-supplied dependencies in the signing job.
+      - uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4
+        with:
+          packages: build-tools;36.0.0
+      - name: Retrieve and identify the exact unsigned artifact
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EXPECTED: ${{ needs.build.outputs.sha256 }}
+          REVISION: ${{ needs.build.outputs.revision }}
+          TAG: ${{ inputs.tag }}
         run: |
-          APK=app/build/outputs/apk/release/app-release.apk
-          APKSIGNER=$(ls "$ANDROID_HOME"/build-tools/*/apksigner | tail -n 1)
-          # Every release so far is signed with this key; another one would not install over them.
-          "$APKSIGNER" verify --print-certs "$APK" | grep -q 'SHA-256 digest: 7176fdd0e04f6dabef40d308596f3152e76d09f86ef2ae0d742a9600b1ee7948'
-      - name: Attest provenance
+          set -euo pipefail
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ && "$EXPECTED" =~ ^[0-9a-f]{64}$ && "$REVISION" =~ ^[0-9a-f]{40}$ ]]
+          # Resolve the exact tag, not a same-named branch. Support lightweight or annotated tags.
+          read -r kind oid < <(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG" --jq '.object | [.type, .sha] | join(" ")')
+          if [[ "$kind" == tag ]]; then
+            read -r kind oid < <(gh api "repos/$GITHUB_REPOSITORY/git/tags/$oid" --jq '.object | [.type, .sha] | join(" ")')
+          fi
+          [[ "$kind" == commit && "$oid" == "$REVISION" ]]
+          gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --name unsigned-release --dir incoming
+          printf '%s  %s\n' "$EXPECTED" incoming/unsigned.apk | sha256sum --check --strict
+      - name: Sign and verify the distribution certificate
+        env:
+          KEYSTORE_BASE64: ${{ secrets.WTUBE_RELEASE_ENV_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.WTUBE_RELEASE_ENV_KEYSTORE_PASSWORD }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          [[ -n "$KEYSTORE_BASE64" && -n "$KEYSTORE_PASSWORD" ]]
+          umask 077
+          KEYSTORE="$RUNNER_TEMP/wtube-release.jks"
+          trap 'rm -f -- "$KEYSTORE"' EXIT
+          printf '%s' "$KEYSTORE_BASE64" | base64 -d > "$KEYSTORE"
+          APK="WTube-${TAG#v}.apk"
+          APKSIGNER="$ANDROID_HOME/build-tools/36.0.0/apksigner"
+          "$APKSIGNER" sign --ks "$KEYSTORE" --ks-key-alias wtube --ks-pass env:KEYSTORE_PASSWORD --key-pass env:KEYSTORE_PASSWORD --out "$APK" incoming/unsigned.apk
+          "$APKSIGNER" verify --print-certs "$APK" > "$RUNNER_TEMP/wtube-certs"
+          grep -Fq 'Signer #1 certificate SHA-256 digest: 7176fdd0e04f6dabef40d308596f3152e76d09f86ef2ae0d742a9600b1ee7948' "$RUNNER_TEMP/wtube-certs"
+      - name: Attest signed APK provenance
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
-          subject-path: app/build/outputs/apk/release/app-release.apk
+          subject-path: WTube-*.apk
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+          REVISION: ${{ needs.build.outputs.revision }}
         run: |
-          TAG="${GITHUB_REF_NAME}"
+          set -euo pipefail
+          # Resolve the exact tag, not a same-named branch. Support lightweight or annotated tags.
+          read -r kind oid < <(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG" --jq '.object | [.type, .sha] | join(" ")')
+          if [[ "$kind" == tag ]]; then
+            read -r kind oid < <(gh api "repos/$GITHUB_REPOSITORY/git/tags/$oid" --jq '.object | [.type, .sha] | join(" ")')
+          fi
+          [[ "$kind" == commit && "$oid" == "$REVISION" ]]
           VERSION="${TAG#v}"
-          cp app/build/outputs/apk/release/app-release.apk "WTube-$VERSION.apk"
-          git tag -l --format='%(contents)' "$TAG" > notes.md
-          [ -s notes.md ] || git log -1 --format=%B > notes.md
-          printf '\nSHA-256: `%s`\n' "$(sha256sum "WTube-$VERSION.apk" | cut -d' ' -f1)" >> notes.md
-          gh release create "$TAG" "WTube-$VERSION.apk" --title "WTube $VERSION" --notes-file notes.md --verify-tag
+          APK="WTube-$VERSION.apk"
+          printf '\nSource commit: `%s`\nSHA-256: `%s`\n' "$REVISION" "$(sha256sum "$APK" | cut -d' ' -f1)" >> incoming/notes.md
+          gh release create "$TAG" "$APK" --repo "$GITHUB_REPOSITORY" --title "WTube $VERSION" --notes-file incoming/notes.md --verify-tag
       - name: Wipe the key
         if: always()
-        run: rm -f "$RUNNER_TEMP/wtube-release.jks" ~/.gradle/gradle.properties
+        run: rm -f -- "$RUNNER_TEMP/wtube-release.jks"

@@ -78,6 +78,7 @@ class RelayTest {
     private fun relay(
         backends: List<Backend>,
         addresses: List<String> = listOf("203.0.113.1"),
+        loginOnly: Boolean = false,
         hedgeMs: Long = 100,
     ): Relay {
         val resolver = Resolver(
@@ -85,7 +86,7 @@ class RelayTest {
             endpoints = emptyList(),
             system = { addresses.map { InetAddress.getByName(it) } },
         )
-        return Relay(resolver, { backends }, hedgeMs = hedgeMs, attemptMs = 600, deadlineMs = 3_000).also { closeables += it }
+        return Relay(resolver, { backends }, hedgeMs = hedgeMs, attemptMs = 600, deadlineMs = 3_000, loginOnly = loginOnly).also { closeables += it }
     }
 
     /** To [host]:443 through [relay] by name as OkHttp connects: java.net's SOCKS client, which logs in itself. Then the hello. */
@@ -138,15 +139,16 @@ class RelayTest {
 
     // The sign-in WebView: Chromium offers no login, and gets in only while the sign-in page is open.
     @Test
-    fun anonymousClientsGetInOnlyWhileAllowed() {
+    fun loginBridgeIsSeparateAndAllowsOnlyLoginTargets() {
         val backend = FakeBackend { true }
         val relay = relay(listOf(Backend(backend.port, "a")))
-        relay.anonymous = true
-        assertEquals(listOf<Byte>(5, 0), greet(relay, 0).second.toList())
-        // Whoever offers both still logs in.
-        assertEquals(listOf<Byte>(5, 2), greet(relay, 0, 2).second.toList())
-        relay.anonymous = false
+        val login = relay(listOf(Backend(backend.port, "a")), loginOnly = true)
+        assertEquals(listOf<Byte>(5, 0), greet(login, 0).second.toList())
         assertEquals(listOf<Byte>(5, -1), greet(relay, 0).second.toList())
+        assertTrue(Relay.loginTarget("accounts.google.com", 443))
+        assertTrue(!Relay.loginTarget("accounts.google.com.example.org", 443))
+        assertTrue(!Relay.loginTarget("accounts.google.com", 80))
+        assertTrue(!Relay.loginTarget("127.0.0.1", 443))
     }
 
     @Test

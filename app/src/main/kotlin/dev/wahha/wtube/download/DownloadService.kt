@@ -31,6 +31,7 @@ import dev.wahha.wtube.player.sameLanguage
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.cancelChildren
@@ -111,6 +112,7 @@ class DownloadService : Service() {
     private val strings get() = AppLanguage.strings(this)
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val worker = Downloads.newWorker()
     private var running = false
     private val notifications by lazy { getSystemService(NotificationManager::class.java) }
 
@@ -134,10 +136,27 @@ class DownloadService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         startInForeground(notification(null, 0, 0))
+        if (worker.stopped) {
+            stopSelf(startId)
+            return START_NOT_STICKY
+        }
         if (intent?.action == ACTION_PAUSE) Downloads.pauseRunning()
         if (!running) {
             running = true
-            scope.launch { work() }
+            scope.launch {
+                try {
+                    work()
+                } finally {
+                    withContext(NonCancellable + Dispatchers.Main.immediate) {
+                        if (running && !worker.stopped) {
+                            Downloads.stopWorker(worker)
+                            running = false
+                            ServiceCompat.stopForeground(this@DownloadService, ServiceCompat.STOP_FOREGROUND_REMOVE)
+                            stopSelf()
+                        }
+                    }
+                }
+            }
         }
         return START_NOT_STICKY
     }
@@ -147,9 +166,9 @@ class DownloadService : Service() {
      * download queued (its parts on disk are resumed) and offer to continue from a notification.
      */
     override fun onTimeout(startId: Int, fgsType: Int) {
+        Downloads.stopWorker(worker)
         scope.coroutineContext.cancelChildren()
         running = false
-        Downloads.requeueRunning()
         ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
         val resume = PendingIntent.getForegroundService(
             this, 1, Intent(this, DownloadService::class.java), PendingIntent.FLAG_IMMUTABLE,
@@ -169,8 +188,8 @@ class DownloadService : Service() {
     }
 
     private suspend fun work() {
-        while (true) {
-            val download = Downloads.claim() ?: if (finished()) return else continue
+        while (!worker.stopped) {
+            val download = Downloads.claim(worker) ?: if (finished()) return else continue
             try {
                 fileWork.withLock {
                     ensureWanted(download)
@@ -200,6 +219,7 @@ class DownloadService : Service() {
      * [onStartCommand]: a "continue" tapped right now either finds work still going or a stopped service.
      */
     private suspend fun finished(): Boolean = withContext(Dispatchers.Main.immediate) {
+        if (worker.stopped) return@withContext true
         if (Downloads.hasQueued()) return@withContext false
         running = false
         ServiceCompat.stopForeground(this@DownloadService, ServiceCompat.STOP_FOREGROUND_REMOVE)
@@ -284,7 +304,7 @@ class DownloadService : Service() {
     }
 
     private fun notify(download: Download, total: Long, bytes: Long, muxing: Boolean) {
-        notifications.notify(NOTIFICATION_ID, notification(download, if (muxing) 0 else total, bytes))
+        if (Downloads.wanted(download)) notifications.notify(NOTIFICATION_ID, notification(download, if (muxing) 0 else total, bytes))
     }
 
     private fun notification(download: Download?, total: Long, bytes: Long): Notification {
@@ -310,6 +330,7 @@ class DownloadService : Service() {
     }
 
     override fun onDestroy() {
+        Downloads.stopWorker(worker)
         scope.cancel()
         super.onDestroy()
     }

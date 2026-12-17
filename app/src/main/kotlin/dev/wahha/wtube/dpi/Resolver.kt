@@ -12,9 +12,11 @@ import okhttp3.Request
 import java.io.IOException
 import java.net.Inet4Address
 import java.net.InetAddress
-import java.util.concurrent.CompletableFuture
+import java.util.concurrent.ArrayBlockingQueue
+import java.util.concurrent.Future
+import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.Executors
+import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 
 /**
@@ -46,14 +48,17 @@ class Resolver(
         val doh = if (clock() < dohDownUntil) emptyList() else fromDoh(key)?.also { ttl = it.second }?.first.orEmpty()
         if (doh.isEmpty() && clock() >= dohDownUntil) dohDownUntil = clock() + DOH_DOWN_MS
         val sys = runCatching { system(key) }.getOrDefault(emptyList())
-        if (noted.add(key) && (doh.isEmpty() || sys.isNotEmpty() && sys.none { it in doh })) {
+        if (noted.size < MAX_CACHED_HOSTS && noted.add(key) && (doh.isEmpty() || sys.isNotEmpty() && sys.none { it in doh })) {
             note(
                 "dns $key: system ${sys.joinToString(",") { it.hostAddress.orEmpty() }.ifEmpty { "none" }}; " +
                     "doh ${doh.joinToString(",") { it.hostAddress.orEmpty() }.ifEmpty { "none" }}",
             )
         }
         val all = ordered(doh + sys).take(MAX_ADDRESSES)
-        if (all.isNotEmpty()) cache[key] = Entry(all, clock() + (if (doh.isEmpty()) FALLBACK_TTL_S else ttl) * 1000)
+        if (all.isNotEmpty()) {
+            if (cache.size >= MAX_CACHED_HOSTS) cache.clear()
+            cache[key] = Entry(all, clock() + (if (doh.isEmpty()) FALLBACK_TTL_S else ttl) * 1000)
+        }
         return all
     }
 
@@ -64,31 +69,51 @@ class Resolver(
     /** Addresses and the shortest TTL (seconds) from the first resolver that answers; null if none does. */
     private fun fromDoh(host: String): Pair<List<InetAddress>, Long>? {
         for (endpoint in endpoints) {
-            val a = CompletableFuture.supplyAsync({ query(endpoint, host, "A") }, pool)
-            val aaaa = CompletableFuture.supplyAsync({ query(endpoint, host, "AAAA") }, pool)
-            val v4 = runCatching { a.get(REQUEST_TIMEOUT_S * 2, TimeUnit.SECONDS) }.getOrNull()
-            val v6 = runCatching { aaaa.get(REQUEST_TIMEOUT_S * 2, TimeUnit.SECONDS) }.getOrNull()
-            if (v4 == null && v6 == null) continue
-            val addresses = (v4?.first.orEmpty() + v6?.first.orEmpty())
+            val calls = listOfNotNull(makeQuery(endpoint, host, "A"), makeQuery(endpoint, host, "AAAA"))
+            val tasks = mutableListOf<Future<Pair<List<InetAddress>, Long>?>>()
+            val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(REQUEST_TIMEOUT_S)
+            val answers = try {
+                calls.forEach { call -> tasks += pool.submit<Pair<List<InetAddress>, Long>?> { query(call) } }
+                tasks.mapNotNull { future ->
+                    try {
+                        future.get((deadline - System.nanoTime()).coerceAtLeast(0), TimeUnit.NANOSECONDS)
+                    } catch (_: java.util.concurrent.ExecutionException) { null }
+                    catch (_: java.util.concurrent.TimeoutException) { null }
+                }
+            } catch (_: RejectedExecutionException) {
+                return null
+            } catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
+                return null
+            } finally {
+                calls.forEach { it.cancel() }
+                tasks.forEach { it.cancel(true) }
+                pool.purge()
+            }
+            val addresses = answers.flatMap { it.first }
             if (addresses.isEmpty()) continue
-            val ttl = listOfNotNull(v4, v6).filter { it.first.isNotEmpty() }.minOf { it.second }
+            val ttl = answers.filter { it.first.isNotEmpty() }.minOf { it.second }
             return addresses to ttl.coerceIn(MIN_TTL_S, MAX_TTL_S)
         }
         return null
     }
 
-    private fun query(endpoint: String, host: String, type: String): Pair<List<InetAddress>, Long>? {
+    private fun makeQuery(endpoint: String, host: String, type: String): okhttp3.Call? = runCatching {
         val url = endpoint.replace("{name}", host).replace("{type}", type)
         val request = Request.Builder().url(url).header("Accept", "application/dns-json").build()
-        return try {
-            client().newCall(request).execute().use { response ->
-                if (!response.isSuccessful) null else parse(response.body.string())
-            }
-        } catch (_: IOException) {
-            null
-        } catch (_: IllegalArgumentException) {
-            null
+        client().newCall(request).apply { timeout().timeout(REQUEST_TIMEOUT_S, TimeUnit.SECONDS) }
+    }.getOrNull()
+
+    private fun query(call: okhttp3.Call): Pair<List<InetAddress>, Long>? = try {
+        call.execute().use { response ->
+            if (!response.isSuccessful) return null
+            val source = response.body.source()
+            if (source.request(MAX_DNS_BYTES + 1)) null else parse(source.readUtf8())
         }
+    } catch (_: IOException) {
+        null
+    } catch (_: IllegalArgumentException) {
+        null
     }
 
     companion object {
@@ -97,7 +122,11 @@ class Resolver(
             "https://1.1.1.1/dns-query?name={name}&type={type}",
             "https://8.8.8.8/resolve?name={name}&type={type}",
         )
-        private val pool = Executors.newCachedThreadPool { r -> Thread(r, "dns").apply { isDaemon = true } }
+        private val pool = ThreadPoolExecutor(4, 4, 30L, TimeUnit.SECONDS, ArrayBlockingQueue(24)) { r ->
+            Thread(r, "dns").apply { isDaemon = true }
+        }.apply { allowCoreThreadTimeOut(true) }
+        private const val MAX_DNS_BYTES = 64L * 1024
+        private const val MAX_CACHED_HOSTS = 256
         private val json = Json { ignoreUnknownKeys = true }
         private const val REQUEST_TIMEOUT_S = 3L
         private const val DEFAULT_TTL_S = 300L

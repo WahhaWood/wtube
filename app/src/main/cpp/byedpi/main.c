@@ -775,7 +775,12 @@ int parse_args(int argc, char **argv)
             
         case 'p':
             val = strtol(optarg, &end, 0);
+#ifdef ANDROID_APP
+            // WTUBE_ANDROID_EPHEMERAL_PORT: report the owned endpoint after bind/listen.
+            if (val < 0 || val > 0xffff || *end)
+#else
             if (val <= 0 || val > 0xffff || *end)
+#endif
                 invalid = 1;
             else
                 params.laddr.in.sin_port = htons(val);

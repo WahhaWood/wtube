@@ -23,7 +23,7 @@ object Strategies {
      */
     fun parse(text: String, appVersion: Int): StrategyList? {
         val list = runCatching { json.decodeFromString<StrategyList>(text) }.getOrNull() ?: return null
-        if (list.minApp > appVersion) return null
+        if (list.minApp > appVersion || list.strategies.size > 128) return null
         val valid = list.strategies.filter { it.id.isNotBlank() && validate(it.args) != null }.distinctBy { it.id }
         return list.copy(strategies = valid).takeIf { valid.isNotEmpty() }
     }
@@ -65,8 +65,9 @@ object Strategies {
      * `{sni}` filled in; null if anything in it is not a known strategy option.
      */
     fun validate(args: String): List<String>? {
+        if (args.length > 4096 || args.any { it == '\u0000' }) return null
         val tokens = split(args)?.map { if (it == "{sni}") FAKE_SNI else it } ?: return null
-        if (tokens.isEmpty()) return null
+        if (tokens.isEmpty() || tokens.size > 96) return null
         var i = 0
         while (i < tokens.size) {
             val token = tokens[i++]
@@ -75,7 +76,7 @@ object Strategies {
                 val option = LongOptions[name] ?: return null
                 if (Options.getValue(option)) {
                     val value = if ('=' in token) token.substringAfter('=') else tokens.getOrNull(i++) ?: return null
-                    if (option in InlineOnly && !value.startsWith(':')) return null
+                    if (!safeValue(option, value)) return null
                 } else if ('=' in token) {
                     return null
                 }
@@ -89,11 +90,18 @@ object Strategies {
                 val takesValue = Options[option] ?: return null
                 if (!takesValue) continue
                 val value = if (j < token.length) token.substring(j) else tokens.getOrNull(i++) ?: return null
-                if (option in InlineOnly && !value.startsWith(':')) return null
+                if (!safeValue(option, value)) return null
                 break
             }
         }
         return tokens
+    }
+
+    private fun safeValue(option: Char, value: String): Boolean = when (option) {
+        'b' -> (value.toIntOrNull() ?: 0) in 1024..65536
+        'c' -> (value.toIntOrNull() ?: 0) in 1..256
+        in InlineOnly -> value.startsWith(':')
+        else -> true
     }
 
     /** Splits like a shell: whitespace separates, single or double quotes group; null on an unclosed quote. */

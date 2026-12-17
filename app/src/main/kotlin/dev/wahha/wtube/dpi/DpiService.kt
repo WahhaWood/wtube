@@ -2,7 +2,12 @@ package dev.wahha.wtube.dpi
 
 import android.app.Service
 import android.content.Intent
-import android.os.Binder
+import android.os.Handler
+import android.os.Looper
+import android.os.Message
+import android.os.Messenger
+import android.os.RemoteException
+import androidx.annotation.Keep
 import android.os.IBinder
 import android.os.Process
 import android.util.Log
@@ -15,16 +20,34 @@ import kotlin.concurrent.thread
  * too, which the app sees as a dropped binding. Each subclass is its own process slot (see the manifest).
  */
 open class DpiService : Service() {
+    private var port: Int? = null // service main thread
+    private var reply: Messenger? = null
+    private val handler = Handler(Looper.getMainLooper()) { msg ->
+        if (msg.what == REQUEST_READY && msg.sendingUid == android.os.Process.myUid()) {
+            reply = msg.replyTo
+            publish()
+        }
+        true
+    }
+
+    private fun publish() {
+        val ready = port ?: return
+        val request = reply ?: return
+        reply = null
+        try { request.send(Message.obtain(null, READY, ready, 0)) } catch (_: RemoteException) {}
+    }
+
     override fun onBind(intent: Intent): IBinder {
         val args = intent.getStringArrayExtra(EXTRA_ARGS).orEmpty()
+        val token = intent.getByteArrayExtra(EXTRA_TOKEN)
         thread(name = "byedpi") {
-            val code = runCatching { ByeDpi.run(arrayOf("ciadpi") + args) }
+            val code = runCatching { ByeDpi.run(arrayOf("ciadpi") + args, requireNotNull(token), ListeningCallback { ready -> handler.post { port = ready; publish() } }) }
                 .onFailure { Log.e(TAG, "byedpi failed to load", it) }
                 .getOrDefault(-1)
             Log.w(TAG, "byedpi exited with $code")
             Process.killProcess(Process.myPid())
         }
-        return Binder()
+        return Messenger(handler).binder
     }
 
     override fun onUnbind(intent: Intent): Boolean {
@@ -34,6 +57,9 @@ open class DpiService : Service() {
 
     companion object {
         const val EXTRA_ARGS = "args"
+        internal const val EXTRA_TOKEN = "launch_token"
+        internal const val REQUEST_READY = 1
+        internal const val READY = 2
         private const val TAG = "DpiService"
     }
 }
@@ -56,5 +82,10 @@ internal object ByeDpi {
         System.loadLibrary("byedpi")
     }
 
-    external fun run(args: Array<String>): Int
+    external fun run(args: Array<String>, launchToken: ByteArray, callback: ListeningCallback): Int
+}
+
+@Keep
+internal fun interface ListeningCallback {
+    @Keep fun onListening(port: Int)
 }

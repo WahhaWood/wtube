@@ -95,12 +95,12 @@ The screenshots show the Russian interface; the app also speaks English.
 
 ## Installation
 
-Signed APKs of every version are in [Releases](https://github.com/WahhaWood/wtube/releases); GitHub Actions builds and signs them from `v*` tags.
+Signed APKs of every version are in [Releases](https://github.com/WahhaWood/wtube/releases); a maintainer starts the **Release** workflow manually from protected `main` and supplies an existing `v*` tag.
 Download the file and install it on the phone (Android 8.0+) or run `adb install -r WTube-<version>.apk`.
 All versions are signed with one key, so they install over each other. Certificate SHA-256:
 `7176fdd0e04f6dabef40d308596f3152e76d09f86ef2ae0d742a9600b1ee7948`.
 
-Building, tests and the project layout are described in the [Russian README](README.md#сборка).
+[Release signing setup](README.md#настройка-подписи-релизов) covers required approval and environment-only secrets. Building, tests and the project layout are described in the [Russian README](README.md#сборка).
 
 ## License
 

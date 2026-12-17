@@ -4,7 +4,11 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.ServiceConnection
+import android.os.Handler
 import android.os.IBinder
+import android.os.Looper
+import android.os.Message
+import android.os.Messenger
 import android.os.RemoteException
 import androidx.core.net.toUri
 import kotlinx.coroutines.CancellationException
@@ -12,17 +16,21 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.TimeoutCancellationException
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
 import java.io.IOException
-import java.net.InetAddress
-import java.net.InetSocketAddress
-import java.net.ServerSocket
-import java.net.Socket
+import java.security.SecureRandom
+import java.util.concurrent.ConcurrentHashMap
+
+/** Access keys are private to this process, indexed by the port returned by the owning Binder. */
+internal object BackendAccess {
+    private val keys = ConcurrentHashMap<Int, ByteArray>()
+    fun register(port: Int, key: ByteArray) { keys[port] = key }
+    fun forget(port: Int, key: ByteArray) { keys.remove(port, key) }
+    fun key(port: Int): ByteArray? = keys[port]
+}
 
 /** A local SOCKS5 proxy that can be started with byedpi arguments; the tester runs on fakes of it. */
 interface ProxyEngine {
@@ -41,11 +49,18 @@ class DpiProcess(context: Context, private val service: Class<out DpiService>) :
     private var connection: ServiceConnection? = null
     private var binder: IBinder? = null
     private var ready = false
+    private var access: Pair<Int, ByteArray>? = null
     var onDied: (() -> Unit)? = null
 
     override suspend fun start(args: List<String>): Int = withContext(Dispatchers.Main) {
         stop()
-        val port = withContext(Dispatchers.IO) { freePort() }
+        val key = ByteArray(32).also(SecureRandom()::nextBytes)
+        val listening = CompletableDeferred<Int>()
+        val readyReply = Messenger(Handler(Looper.getMainLooper()) { message ->
+            if (message.what == DpiService.READY && message.sendingUid == android.os.Process.myUid()
+                && message.arg1 in 1..65535) listening.complete(message.arg1)
+            true
+        })
         val connected = CompletableDeferred<IBinder>()
         val lost = CompletableDeferred<Unit>()
         val conn = object : ServiceConnection {
@@ -60,6 +75,7 @@ class DpiProcess(context: Context, private val service: Class<out DpiService>) :
             private fun gone() {
                 lost.complete(Unit)
                 if (connection !== this) return
+                clearAccess()
                 val wasReady = ready
                 connection = null
                 binder = null
@@ -71,25 +87,31 @@ class DpiProcess(context: Context, private val service: Class<out DpiService>) :
         // A distinct data URI per start makes the system call onBind with this intent, not reuse an old binding.
         val intent = Intent(context, service)
             .setData("wtube-dpi://start/${nextStart++}".toUri())
-            .putExtra(DpiService.EXTRA_ARGS, (listOf("-i", "127.0.0.1", "-p", port.toString()) + args).toTypedArray())
+            .putExtra(DpiService.EXTRA_TOKEN, key)
+            .putExtra(DpiService.EXTRA_ARGS, (listOf("-i", "127.0.0.1", "-p", "0") + args).toTypedArray())
         if (!context.bindService(intent, conn, Context.BIND_AUTO_CREATE or Context.BIND_IMPORTANT)) {
             throw IOException("Could not bind ${service.simpleName}")
         }
         connection = conn
-        try {
-            withTimeout(START_TIMEOUT_MS) {
+        val port = try {
+            val bound = withTimeout(START_TIMEOUT_MS) {
                 // A process that dies before it connects would otherwise be waited for the whole timeout.
                 binder = select {
                     connected.onAwait { it }
                     lost.onAwait { throw IOException("byedpi exited at start") }
                 }
-                while (!socksAnswers(port)) {
-                    if (lost.isCompleted) throw IOException("byedpi exited at start")
-                    delay(50)
+                val remote = checkNotNull(binder)
+                Messenger(remote).send(Message.obtain(null, DpiService.REQUEST_READY).apply { replyTo = readyReply })
+                select {
+                    listening.onAwait { it }
+                    lost.onAwait { throw IOException("byedpi exited before listening") }
                 }
             }
             if (lost.isCompleted || connection !== conn) throw IOException("byedpi exited at start")
+            access = bound to key
+            BackendAccess.register(bound, key)
             ready = true
+            bound
         } catch (e: Exception) {
             // Cancelled mid-start: stop() hops to Main and would throw at once in this coroutine, leaving the process.
             withContext(NonCancellable) { stop() }
@@ -99,9 +121,15 @@ class DpiProcess(context: Context, private val service: Class<out DpiService>) :
         port
     }
 
+    private fun clearAccess() {
+        access?.let { (port, key) -> BackendAccess.forget(port, key) }
+        access = null
+    }
+
     /** Unbinds, which kills the process, and waits (briefly) until it is gone so the slot can be reused. */
     override suspend fun stop() = withContext(Dispatchers.Main) {
         val conn = connection ?: return@withContext
+        clearAccess()
         val remote = binder
         connection = null
         binder = null
@@ -123,21 +151,5 @@ class DpiProcess(context: Context, private val service: Class<out DpiService>) :
         private const val STOP_TIMEOUT_MS = 2_000L
         private var nextStart = 0L
 
-        private fun freePort(): Int = ServerSocket(0, 1, InetAddress.getByName("127.0.0.1")).use { it.localPort }
-
-        /** The SOCKS5 greeting (no auth) gets its answer: the proxy is listening. */
-        private suspend fun socksAnswers(port: Int): Boolean = runInterruptible(Dispatchers.IO) {
-            try {
-                Socket().use { socket ->
-                    socket.connect(InetSocketAddress("127.0.0.1", port), 250)
-                    socket.soTimeout = 250
-                    socket.getOutputStream().write(byteArrayOf(5, 1, 0))
-                    val input = socket.getInputStream()
-                    input.read() == 5 && input.read() == 0
-                }
-            } catch (_: IOException) {
-                false
-            }
-        }
     }
 }

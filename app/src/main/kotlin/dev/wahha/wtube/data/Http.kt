@@ -11,11 +11,16 @@ import okhttp3.Interceptor
 import okhttp3.OkHttpClient
 import okhttp3.Protocol
 import okhttp3.Response
+import okhttp3.ResponseBody
+import okio.Buffer
+import okio.ForwardingSource
+import okio.buffer
 import java.io.IOException
 import java.net.InetSocketAddress
 import java.net.Proxy
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 
 /** One OkHttp client (one connection pool) for the extractor, the player and image loading. */
 object Http {
@@ -98,12 +103,14 @@ object Http {
             }
             val next = now.newCall(request)
             moved[call] = next
+            val release = { moved.remove(call, next); held.remove(call); Unit }
             try {
                 if (call.isCanceled()) next.cancel()
-                return next.execute()
-            } finally {
-                moved.remove(call)
-                held -= call
+                val response = next.execute()
+                return response.newBuilder().body(response.body.releaseOnEnd(release)).build()
+            } catch (e: Throwable) {
+                release()
+                throw e
             }
         }
     }
@@ -146,5 +153,31 @@ object Http {
             StreamServers.onConnectFailed(host, proxy.takeIf { it.type() != Proxy.Type.DIRECT })
             Dpi.onConnectFailed(host, proxy, ioe)
         }
+    }
+}
+
+
+/** Retain a routed call through streaming reads, then release its association once. */
+internal fun ResponseBody.releaseOnEnd(release: () -> Unit): ResponseBody {
+    val original = this
+    val released = AtomicBoolean()
+    fun done() { if (released.compareAndSet(false, true)) release() }
+    return object : ResponseBody() {
+        private val forwarding = object : ForwardingSource(original.source()) {
+            override fun read(sink: Buffer, byteCount: Long): Long = try {
+                super.read(sink, byteCount).also { if (it == -1L) done() }
+            } catch (e: Throwable) {
+                done()
+                throw e
+            }
+
+            override fun close() {
+                try { super.close() } finally { done() }
+            }
+        }.buffer()
+
+        override fun contentType() = original.contentType()
+        override fun contentLength() = original.contentLength()
+        override fun source() = forwarding
     }
 }

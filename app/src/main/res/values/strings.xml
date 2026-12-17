@@ -568,4 +568,8 @@
     <string name="caption_unsupported">Язык перевода не поддерживается. Выберите оригинал.</string>
     <string name="caption_loading">Подготовка модели и перевод субтитров…</string>
     <string name="caption_model_failed">Ошибка перевода. Повторите или выберите оригинал в меню субтитров.</string>
+    <string name="playlist_limit">Обработано видео: %1$s. Остальная часть плейлиста не была добавлена.</string>
+    <string name="downloads_delete_confirm">Удалить «%1$s» с устройства? Это нельзя отменить.</string>
+    <string name="reorder_move_up">Переместить выше</string>
+    <string name="reorder_move_down">Переместить ниже</string>
 </resources>

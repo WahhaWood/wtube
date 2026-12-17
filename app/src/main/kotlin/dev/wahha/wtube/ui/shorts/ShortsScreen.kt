@@ -143,9 +143,7 @@ fun ShortsScreen(vm: ShortsViewModel = viewModel()) {
     }
     val hidden by Hidden.items.collectAsStateWithLifecycle()
     // Kept out once hidden from the menu: by the video at once, by the channel once its page says whose it is.
-    val items = feed.items.filter { short ->
-        vm.known(short.id)?.details?.item?.let(hidden::allows) ?: hidden.videos.none { it.id == short.id }
-    }
+    val items = feed.items.filter { vm.allows(it, hidden) }
 
     val scope = rememberCoroutineScope()
     val players = remember(vm.generation) { ShortsPlayers(context, scope) }

@@ -1,6 +1,10 @@
 package dev.wahha.wtube.data
 
+import android.content.Context
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.Serializable
@@ -9,6 +13,8 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonObject
 import java.io.ByteArrayOutputStream
 import java.io.InputStream
+import java.io.File
+import java.io.IOException
 
 /**
  * What survives a reinstall or a new phone through a file: settings, watch history with positions, past
@@ -66,15 +72,66 @@ class Backup(
         }
 
         private val restoring = Mutex()
+        @Volatile private var journal: RestoreJournal? = null
 
-        /** Missing sections stay as they are. Apply the language change last, as it can recreate the activity. */
+        internal fun prepareRecovery(context: Context) {
+            journal = RestoreJournal(context.filesDir)
+        }
+
+        /** Keep the durable intent if any store fails; startup retries the same complete import. */
+        internal suspend fun recover() = restoring.withLock {
+            val log = journal ?: return@withLock
+            withContext(Dispatchers.IO + NonCancellable) { applyPending(log) }
+        }
+
+        /** Stage before changing any store. Once an intent is on disk cancellation cannot stop it midway. */
         suspend fun restore(backup: Backup) = restoring.withLock {
+            require(backup.version == VERSION)
+            val log = checkNotNull(journal)
+            val staged = json.encodeToString(serializer(), backup)
+            if (staged.toByteArray().size > MAX_BYTES) throw InputTooLarge()
+            withContext(Dispatchers.IO + NonCancellable) {
+                applyPending(log)
+                log.stage(staged)
+                applyPending(log)
+            }
+        }
+
+        private suspend fun applyPending(log: RestoreJournal) {
+            val staged = log.pending() ?: return
+            val backup = json.decodeFromString(serializer(), staged)
+            require(backup.version == VERSION)
             History.replace(backup.history)
             backup.searches?.let { SearchHistory.replace(it) }
             backup.hidden?.let { Hidden.replace(it) }
             backup.stats?.let { WatchStats.replace(it) }
+            // Settings.publish comes last: the language can recreate the activity.
+            Settings.loaded.first { it }
             Settings.restore(backup.settings)
+            log.complete()
         }
+
+    }
+}
+
+internal class RestoreJournal(root: File) {
+    private val staged = File(root, "restore-backup.pending")
+    private val applied = File(root, "restore-backup.applied")
+
+    fun stage(data: String) {
+        check(!staged.exists()) { "An import is already pending" }
+        writeAtomically(staged, data)
+    }
+
+    fun pending(): String? {
+        // Clean up an already committed intent if the process died right after the rename.
+        applied.delete()
+        return if (staged.exists()) staged.inputStream().use { it.readLimited(Backup.MAX_BYTES) } else null
+    }
+
+    fun complete() {
+        if (!staged.renameTo(applied)) throw IOException("Could not finalize restored backup")
+        applied.delete()
     }
 }
 

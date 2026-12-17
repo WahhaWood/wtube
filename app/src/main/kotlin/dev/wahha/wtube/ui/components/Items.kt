@@ -1,5 +1,8 @@
 package dev.wahha.wtube.ui.components
 
+import kotlin.coroutines.cancellation.CancellationException
+import kotlin.coroutines.coroutineContext
+import kotlinx.coroutines.ensureActive
 import android.content.ActivityNotFoundException
 import android.content.ComponentName
 import android.content.Context
@@ -116,15 +119,26 @@ class Navigator(
     fun openVideo(id: String, from: VideoOrigin? = null) = showVideo(id, from)
 
     /** Opens what a YouTube link points to; a channel's live page opens its stream, or the channel when it is not live. */
-    suspend fun open(target: LinkTarget) {
+    suspend fun open(target: LinkTarget, mayNavigate: () -> Boolean = { true }): Boolean {
         when (target) {
             is LinkTarget.Video -> openVideo(target.id)
             is LinkTarget.Playlist -> openPlaylist(target.url)
             is LinkTarget.Channel -> openChannel(target.url)
-            is LinkTarget.Live -> runCatching { YouTube.liveVideoId(target.url) }.getOrNull()?.let(::openVideo)
-                ?: openChannel(target.url.removeSuffix("/").removeSuffix("/live"))
+            is LinkTarget.Live -> {
+                val live = try {
+                    YouTube.liveVideoId(target.url)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    null
+                }
+                coroutineContext.ensureActive()
+                if (!mayNavigate()) return false
+                live?.let(::openVideo) ?: openChannel(target.url.removeSuffix("/").removeSuffix("/live"))
+            }
             LinkTarget.Bypass -> openBypass()
         }
+        return true
     }
 }
 
@@ -280,7 +294,10 @@ fun VideoMenu(
                     leadingIcon = { Icon(WIcons.WatchLater, contentDescription = null) },
                     onClick = {
                         open = false
-                        launchAction(R.string.watch_later_added) { Actions.setInPlaylist(Actions.WATCH_LATER, video.id, add = true) }
+                        val owner = session
+                        if (owner != null && owner === Account.active) launchAction(R.string.watch_later_added) {
+                            Actions.setInPlaylist(owner, Actions.WATCH_LATER, video.id, add = true)
+                        }
                     },
                 )
                 DropdownMenuItem(

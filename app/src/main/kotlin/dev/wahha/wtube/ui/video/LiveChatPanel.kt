@@ -28,7 +28,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
@@ -163,7 +162,7 @@ internal fun ChatContent(chat: ChatState, onClose: (() -> Unit)?, modifier: Modi
         val input = chat.input
         when {
             chat.replay || chat.ended || input == null -> {}
-            input.sendParams != null -> ChatInputRow(chat::send)
+            input.sendParams != null -> ChatInputRow(chat)
             input.restriction != null -> Text(
                 input.restriction,
                 style = MaterialTheme.typography.bodySmall,
@@ -174,15 +173,17 @@ internal fun ChatContent(chat: ChatState, onClose: (() -> Unit)?, modifier: Modi
 }
 
 @Composable
-private fun ChatInputRow(onSend: (String) -> Unit) {
-    var text by rememberSaveable { mutableStateOf("") }
+private fun ChatInputRow(chat: ChatState) {
+    val text = chat.draft
+    val pending = chat.sending
     Row(
         Modifier.fillMaxWidth().padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         OutlinedTextField(
             value = text,
-            onValueChange = { text = it.take(MAX_MESSAGE_LENGTH) },
+            onValueChange = { chat.draft = it.take(MAX_MESSAGE_LENGTH) },
+            enabled = !pending,
             placeholder = { Text(stringResource(R.string.chat_placeholder), style = MaterialTheme.typography.bodyMedium) },
             textStyle = MaterialTheme.typography.bodyMedium.copy(color = MaterialTheme.colorScheme.onSurface),
             maxLines = 3,
@@ -190,10 +191,11 @@ private fun ChatInputRow(onSend: (String) -> Unit) {
         )
         IconButton(
             onClick = {
-                onSend(text.trim())
-                text = ""
+                chat.send(text.trim()) { sent ->
+                    if (sent) chat.draft = ""
+                }
             },
-            enabled = text.isNotBlank(),
+            enabled = !pending && text.isNotBlank(),
         ) {
             Icon(WIcons.Send, contentDescription = stringResource(R.string.comment_send))
         }

@@ -45,15 +45,20 @@ object Feeds {
     fun cursor(token: String) = Page(CURSOR, token)
 
     /** The first page of [browseId], or the page [page] points to. */
-    suspend fun feed(browseId: String, page: Page? = null): ItemsPage {
-        val session = Account.active ?: throw SessionExpiredException()
+    suspend fun feed(browseId: String, page: Page? = null, owner: Session? = Account.active): ItemsPage {
+        val session = owner?.takeIf { it === Account.active } ?: throw SessionExpiredException()
         val response = if (page == null) InnerTube.browse(session, browseId = browseId) else InnerTube.browse(session, continuation = page.id)
+        if (session !== Account.active) throw SessionExpiredException()
         return itemsPage(response, session = session)
     }
 
     /** The page a cursor of any of these lists points to. */
-    suspend fun more(page: Page): ItemsPage =
-        Account.active.let { owner -> itemsPage(InnerTube.browse(owner, continuation = page.id), owner) }
+    suspend fun more(page: Page, owner: Session? = Account.active): ItemsPage {
+        if (owner !== Account.active) throw SessionExpiredException()
+        val response = InnerTube.browse(owner, continuation = page.id)
+        if (owner !== Account.active) throw SessionExpiredException()
+        return itemsPage(response, owner)
+    }
 
     /** The items of a browse response and the cursor of its next page. */
     internal fun itemsPage(response: JsonObject, session: Session? = null): ItemsPage {
@@ -64,15 +69,16 @@ object Feeds {
     }
 
     /** The account's playlists, without Watch later and Liked: the Library lists those on their own. */
-    suspend fun playlists(page: Page? = null): ItemsPage = feed(PLAYLISTS, page).let { result ->
+    suspend fun playlists(page: Page? = null, owner: Session? = Account.active): ItemsPage = feed(PLAYLISTS, page, owner).let { result ->
         ItemsPage(result.items.filterNot { it is PlaylistItem && YouTube.playlistIdOf(it.url) in setOf(WATCH_LATER, LIKED) }, result.next)
     }
 
     /** Any playlist as the account sees it, private ones and Watch later included. */
-    suspend fun playlist(url: String): PlaylistDetails {
+    suspend fun playlist(url: String, owner: Session? = Account.active): PlaylistDetails {
         val id = YouTube.playlistIdOf(url) ?: throw IllegalArgumentException("Not a playlist link")
-        val session = Account.active ?: throw SessionExpiredException()
+        val session = owner?.takeIf { it === Account.active } ?: throw SessionExpiredException()
         val response = InnerTube.browse(session, browseId = "VL$id")
+        if (session !== Account.active) throw SessionExpiredException()
         val parsed = FeedParser.page(response, timeAgoParser())
         val items = parsed.rows()
         WatchProgress.record(session, parsed.resume, items)

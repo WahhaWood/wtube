@@ -19,7 +19,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
-import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import java.util.Locale
 import kotlin.coroutines.cancellation.CancellationException
 
@@ -109,7 +109,7 @@ internal class WatchReporter(
                 val tracking = runQuietly { trackingFor(videoId, owner) } ?: return@launch
                 if (report !== fresh || !isActive) return@launch
                 fresh.tracking = tracking
-                send(fresh, fresh.url(tracking.playbackUrl, "cmt" to seconds(positionSeconds())))
+                fresh.url(tracking.playbackUrl, "cmt" to seconds(positionSeconds()))?.let { send(fresh, it) }
             }
         }
         ticker?.cancel()
@@ -139,7 +139,7 @@ internal class WatchReporter(
             "et" to seconds(to),
             "cmt" to seconds(to),
             "state" to if (playing) "playing" else "paused",
-        )
+        ) ?: return
         scope.launch { send(report, url, finalRange) }
     }
 
@@ -151,14 +151,14 @@ internal class WatchReporter(
 
     private fun positionSeconds() = player.currentPosition / 1000.0
 
-    private fun Report.url(base: String, vararg params: Pair<String, String>): String =
-        base.toHttpUrl().newBuilder().apply {
+    private fun Report.url(base: String, vararg params: Pair<String, String>): String? =
+        base.toHttpUrlOrNull()?.takeIf { it.isHttps }?.newBuilder()?.apply {
             setQueryParameter("ver", "2")
             setQueryParameter("cpn", cpn)
             // Without it YouTube files the view under Shorts.
             setQueryParameter("el", page)
             params.forEach { (name, value) -> setQueryParameter(name, value) }
-        }.build().toString()
+        }?.build()?.toString()
 
     private suspend fun <T> runQuietly(block: suspend () -> T): T? = try {
         block()

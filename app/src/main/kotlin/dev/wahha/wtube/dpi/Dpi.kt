@@ -301,13 +301,14 @@ object Dpi {
     }
 
     private fun updateLive() {
-        live = (0 until SLOTS).filter { slotArgs[it] != null }.map { Backend(slotPorts[it], slotLabels[it]) }
+        live = (0 until SLOTS).filter { slotArgs[it] != null }.map { Backend(slotPorts[it], slotLabels[it], requirePrivate = true) }
     }
 
     private suspend fun stopMain() {
         if (slotArgs.all { it == null } && relay == null) return
         setRoute(null)
         relayLog?.cancel()
+        closeWebViewProxy()
         relay?.close()
         relay = null
         val engines = listOf(main) + backups
@@ -668,8 +669,14 @@ object Dpi {
         return result
     }
 
+    private var loginRelay: Relay? = null
+    private var loginExpiry: Job? = null
+
     fun closeWebViewProxy() {
-        relay?.anonymous = false
+        loginExpiry?.cancel()
+        loginExpiry = null
+        loginRelay?.close()
+        loginRelay = null
     }
 
     /** One line for the shared log. */
@@ -679,11 +686,20 @@ object Dpi {
         return "${mutableState.value}, presets v${presets.version} (${presets.strategies.size}), route ${Http.route ?: "direct"}"
     }
 
-    /** The proxy for the sign-in WebView, as a Chromium proxy rule; null = direct. The relay stays open to it until [closeWebViewProxy]. */
+    /** A separate, short-lived proxy for Chromium, which cannot authenticate to SOCKS. */
     fun webViewProxy(): String? {
+        closeWebViewProxy()
         val proxy = Http.route ?: return null
+        if (relay?.proxy == proxy) {
+            val login = runCatching { Relay(resolver, { live }, ::log, loginOnly = true) }.getOrNull() ?: return null
+            loginRelay = login
+            loginExpiry = scope.launch {
+                delay(15 * 60_000L)
+                if (loginRelay === login) closeWebViewProxy()
+            }
+            return "socks5://127.0.0.1:${login.port}"
+        }
         val address = proxy.address() as? java.net.InetSocketAddress ?: return null
-        relay?.takeIf { it.proxy == proxy }?.anonymous = true
         val scheme = if (proxy.type() == Proxy.Type.HTTP) "http" else "socks5"
         return "$scheme://${address.hostString}:${address.port}"
     }
@@ -720,7 +736,7 @@ private class ProbeRelays(count: Int) : java.io.Closeable {
     private val ports = IntArray(count)
     private val relays = List(count) { i ->
         Relay(
-            Dpi.probeResolver, { listOf(Backend(ports[i], "probe")) },
+            Dpi.probeResolver, { listOf(Backend(ports[i], "probe", requirePrivate = true)) },
             attemptMs = 3_500, deadlineMs = 9_000, maxAttempts = 2,
         )
     }

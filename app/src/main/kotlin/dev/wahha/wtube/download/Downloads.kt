@@ -21,6 +21,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.Transient
 import kotlinx.serialization.builtins.ListSerializer
 import java.io.File
 import java.io.IOException
@@ -30,6 +31,10 @@ enum class DownloadState { QUEUED, RUNNING, PAUSED, DONE, FAILED }
 /** The audio track picked in the player when the download was started: its language and kind (an `AudioTrackType` name). */
 @Serializable
 data class AudioChoice(val language: String, val kind: String?)
+
+/** Metadata of the file still on disk while a replacement is pending or has failed. */
+@Serializable
+data class SavedDownload(val video: VideoItem, val quality: Int, val bytes: Long, val total: Long, val audio: AudioChoice?)
 
 /**
  * One saved video or its sound. [quality] is the video height picked (0 for audio); [file] is where the
@@ -49,6 +54,9 @@ data class Download(
     val addedAt: Long = System.currentTimeMillis(),
     val audio: AudioChoice? = null,
     val order: Long = 0,
+    val previous: SavedDownload? = null,
+    @Transient val runToken: Long = 0,
+    @Transient val workerId: Long = 0,
 ) {
     val key: String get() = key(video.id, audioOnly)
 
@@ -57,6 +65,36 @@ data class Download(
 
     companion object {
         fun key(videoId: String, audioOnly: Boolean) = if (audioOnly) "$videoId/audio" else videoId
+    }
+}
+
+internal fun Download.savedMetadata(): SavedDownload? =
+    if (state == DownloadState.DONE) SavedDownload(video, quality, bytes, total, audio) else previous
+
+internal fun Download.completedArtifact(): Download? {
+    if (state == DownloadState.DONE) return this
+    val saved = previous ?: return null
+    return copy(
+        video = saved.video, quality = saved.quality, audio = saved.audio, bytes = saved.bytes, total = saved.total,
+        state = DownloadState.DONE, error = null, previous = null, runToken = 0, workerId = 0,
+    )
+}
+
+internal fun Download.ownsRun(current: Download): Boolean =
+    runToken != 0L && key == current.key && addedAt == current.addedAt &&
+        runToken == current.runToken && workerId == current.workerId && current.state == DownloadState.RUNNING
+
+internal fun List<Download>.afterWorkerStopped(workerId: Long): List<Download> = map {
+    if (it.state == DownloadState.RUNNING && it.workerId == workerId) it.copy(state = DownloadState.QUEUED, runToken = 0, workerId = 0) else it
+}
+
+/** Its lifecycle is changed under the Downloads monitor, along with claims and requeueing. */
+internal class DownloadWorker(val id: Long) {
+    @Volatile var stopped = false
+        private set
+
+    fun stop() {
+        stopped = true
     }
 }
 
@@ -88,7 +126,7 @@ internal fun List<Download>.unpausing(selected: (Download) -> Boolean): List<Dow
     map { if (selected(it) && it.state == DownloadState.PAUSED) it.copy(state = DownloadState.QUEUED) else it }
 
 /** The list as a new process takes it over: a download running when the old one died goes back to the queue, a paused one stays paused. */
-internal fun List<Download>.afterRestart(): List<Download> = map { if (it.state == DownloadState.RUNNING) it.copy(state = DownloadState.QUEUED) else it }
+internal fun List<Download>.afterRestart(): List<Download> = map { if (it.state == DownloadState.RUNNING) it.copy(state = DownloadState.QUEUED, runToken = 0, workerId = 0) else it }
 
 /**
  * Downloads, newest first, in one JSON file like [dev.wahha.wtube.data.History]. Files go to the app's
@@ -102,6 +140,7 @@ object Downloads {
     private val state = MutableStateFlow<List<Download>>(emptyList())
     private val disk = JsonFile("Downloads", ListSerializer(Download.serializer())) { state.value }
     private var app: Context? = null
+    @Volatile private var loaded = false
     @Volatile private var progressSavedAt = 0L
 
     val entries: StateFlow<List<Download>> = state.asStateFlow()
@@ -109,11 +148,23 @@ object Downloads {
     fun init(context: Context) {
         app = context.applicationContext
         disk.load(File(context.filesDir, "downloads.json")) { fromFile ->
-            state.update { current -> (current + fromFile.orEmpty().afterRestart()).distinctBy { it.key } }
+            val persisted = fromFile.orEmpty().afterRestart().associateBy { it.key }
+            state.update { current ->
+                val withSaved = current.map { entry ->
+                    val older = persisted[entry.key]
+                    if (entry.savedMetadata() == null && older != null) {
+                        entry.copy(file = older.file, previous = older.savedMetadata())
+                    } else {
+                        entry
+                    }
+                }
+                (withSaved + persisted.values).distinctBy { it.key }
+            }
             // Older versions did not record stream identity, so their unverified parts cannot resume.
             fromFile.orEmpty().filter { it.state != DownloadState.DONE }.forEach { old ->
                 for (suffix in listOf(".video", ".audio", ".tmp")) File(old.file + suffix).delete()
             }
+            loaded = true
             resume()
         }
     }
@@ -124,11 +175,16 @@ object Downloads {
     }
 
     /** A replacement gets its own parts. Keep the old file until the new one is ready. */
+    @Synchronized
     fun enqueue(video: VideoItem, audioOnly: Boolean, quality: Int, audio: AudioChoice? = null) {
         val download = newDownload(video, audioOnly, quality, System.currentTimeMillis(), audio) ?: return
-        val old = find(download.key)
-        change { list -> listOf(download.copy(order = list.queueEnd())) + list.filterNot { it.key == download.key } }
-        if (old != null) scope.launch { discardParts(old) }
+        var old: Download? = null
+        change { list ->
+            old = list.firstOrNull { it.key == download.key }
+            val entry = download.copy(file = old?.file ?: download.file, order = list.queueEnd(), previous = old?.savedMetadata())
+            listOf(entry) + list.filterNot { it.key == entry.key }
+        }
+        old?.let { replaced -> scope.launch { discardParts(replaced) } }
         startService()
     }
 
@@ -165,12 +221,26 @@ object Downloads {
         val fresh = videos.distinctBy { it.id }.filter { Download.key(it.id, audioOnly) !in kept }
             .mapIndexedNotNull { index, video -> newDownload(video, audioOnly, quality, now + index) }
         if (fresh.isEmpty()) return 0
-        val keys = fresh.mapTo(HashSet()) { it.key }
-        val replaced = state.value.filter { it.key in keys }
-        change { list -> list.queueEnd().let { end -> fresh.map { it.copy(order = end) } } + list.filterNot { it.key in keys } }
+        var replaced = emptyList<Download>()
+        var count = 0
+        change { list ->
+            val existing = list.associateBy { it.key }
+            val additions = fresh.filter { item ->
+                val old = existing[item.key]
+                old == null || (old.state == DownloadState.FAILED && old.addedAt < item.addedAt)
+            }
+                .map { item ->
+                    val old = existing[item.key]
+                    item.copy(file = old?.file ?: item.file, order = list.queueEnd(), previous = old?.savedMetadata())
+                }
+            val keys = additions.mapTo(HashSet()) { it.key }
+            replaced = list.filter { it.key in keys }
+            count = additions.size
+            additions + list.filterNot { it.key in keys }
+        }
         scope.launch { replaced.forEach(::discardParts) }
-        startService()
-        return fresh.size
+        if (count > 0) startService()
+        return count
     }
 
     // The timestamp also distinguishes attempts, including two taps in the same millisecond.
@@ -189,8 +259,12 @@ object Downloads {
 
     /** Stops (the service notices) and deletes [key] with its files. */
     fun remove(key: String) {
-        val gone = state.value.firstOrNull { it.key == key } ?: return
-        change { list -> list.filterNot { it.key == key } }
+        var removed: Download? = null
+        change { list ->
+            removed = list.firstOrNull { it.key == key }
+            list.filterNot { it.key == key }
+        }
+        val gone = removed ?: return
         scope.launch {
             discardParts(gone)
             synchronized(this@Downloads) {
@@ -200,7 +274,7 @@ object Downloads {
     }
 
     fun retry(key: String) {
-        change { list -> list.map { if (it.key == key) it.copy(state = DownloadState.QUEUED, error = null) else it } }
+        change { list -> list.map { if (it.key == key && it.state == DownloadState.FAILED) it.copy(state = DownloadState.QUEUED, error = null) else it } }
         startService()
     }
 
@@ -224,19 +298,35 @@ object Downloads {
 
     /** The finished download of [videoId] (its picture with sound, or the sound alone), if its file is there. */
     fun finished(videoId: String, audioOnly: Boolean): Download? =
-        find(Download.key(videoId, audioOnly))?.takeIf { it.state == DownloadState.DONE && File(it.file).length() > 0 && File(it.file).canRead() }
+        find(Download.key(videoId, audioOnly))?.completedArtifact()?.takeIf {
+            val file = File(it.file)
+            file.isFile && file.length() > 0 && file.canRead()
+        }
 
-    /** Puts the running download back in the queue, parts kept: the service was stopped by the system. */
-    internal fun requeueRunning() = change { list -> list.afterRestart() }
+    private var workerCount = 0L
+    private var runCount = 0L
+
+    @Synchronized
+    internal fun newWorker(): DownloadWorker = DownloadWorker(++workerCount)
+
+    /** Invalidates the stopping service, not any successor, and returns only its claims to the queue. */
+    @Synchronized
+    internal fun stopWorker(worker: DownloadWorker) {
+        if (worker.stopped) return
+        worker.stop()
+        change { list -> list.afterWorkerStopped(worker.id) }
+    }
 
     /** Pauses what is being fetched now, from the notification. */
     internal fun pauseRunning() = change { list -> list.pausing { it.state == DownloadState.RUNNING } }
 
     /** Marks the next in the queue as running and returns it. One step, so a pause tapped just now is not overwritten. */
-    internal fun claim(): Download? {
+    @Synchronized
+    internal fun claim(worker: DownloadWorker): Download? {
+        if (!loaded || worker.stopped) return null
         var claimed: Download? = null
         change { list ->
-            claimed = list.nextInQueue()?.copy(state = DownloadState.RUNNING, error = null)
+            claimed = list.nextInQueue()?.copy(state = DownloadState.RUNNING, error = null, runToken = ++runCount, workerId = worker.id)
             claimed?.let { taken -> list.map { if (it.key == taken.key) taken else it } } ?: list
         }
         return claimed
@@ -248,18 +338,18 @@ object Downloads {
 
     /** Whether [download] should go on: still listed, not replaced by a newer copy of the same video, not paused. */
     internal fun wanted(download: Download): Boolean =
-        find(download.key)?.let { it.addedAt == download.addedAt && it.state == DownloadState.RUNNING } == true
+        find(download.key)?.let(download::ownsRun) == true
 
     /** Changes [download] if it is still the listed one: a replaced download's late news is dropped. */
     internal fun update(download: Download, transform: (Download) -> Download) =
-        change { list -> list.map { if (it.key == download.key && it.addedAt == download.addedAt) transform(it) else it } }
+        change { list -> list.map { if (download.ownsRun(it)) transform(it) else it } }
 
     /**
      * Moves the progress bar at once but reaches the disk at most every [PROGRESS_SAVE_MS]: after a restart
      * the parts on disk say where to resume, the saved count only fills the bar until the first chunk.
      */
     internal fun progress(download: Download, bytes: Long) {
-        state.update { list -> list.map { if (it.key == download.key && it.addedAt == download.addedAt) it.copy(bytes = bytes) else it } }
+        state.update { list -> list.map { if (download.ownsRun(it)) it.copy(bytes = bytes) else it } }
         val now = System.currentTimeMillis()
         if (now - progressSavedAt >= PROGRESS_SAVE_MS) {
             progressSavedAt = now
@@ -284,11 +374,15 @@ object Downloads {
     @Synchronized
     internal fun publish(download: Download, staged: File) {
         if (!wanted(download)) throw CancellationException("Download paused or removed")
+        val stagedSize = staged.length()
+        if (!staged.isFile || stagedSize <= 0) throw IOException("No finished download to move")
         if (!staged.renameTo(File(download.file))) throw IOException("Could not move the finished file")
-        update(download) { it.copy(state = DownloadState.DONE, bytes = it.total) }
+        update(download) { it.copy(state = DownloadState.DONE, bytes = stagedSize, total = stagedSize, previous = null, runToken = 0, workerId = 0) }
     }
 
     private fun startService() {
+        // The onLoaded callback merges any early enqueue with its previous completed artifact.
+        if (!loaded) return
         val context = app ?: return
         // Android 12+ refuses a foreground service started from the background (a process woken for
         // playback); the queue then waits until the Downloads screen or a new download resumes it.

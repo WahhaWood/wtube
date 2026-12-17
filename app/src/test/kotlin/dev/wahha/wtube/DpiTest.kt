@@ -31,6 +31,13 @@ import java.util.concurrent.TimeUnit
 
 class DpiTest {
     @Test
+    fun limitsDownloadedNativeResourceArguments() {
+        assertNull(Strategies.validate("-b 67108864"))
+        assertNull(Strategies.validate("--max-conn=1024"))
+        assertNotNull(Strategies.validate("-b 16384 -c 72"))
+    }
+
+    @Test
     fun bundledPresetsAllPass() {
         val text = File("../dpi/strategies.json").readText()
         val list = Strategies.parse(text, appVersion = Int.MAX_VALUE)

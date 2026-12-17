@@ -3,6 +3,7 @@ package dev.wahha.wtube.data.innertube
 import com.grack.nanojson.JsonArray
 import com.grack.nanojson.JsonObject
 import dev.wahha.wtube.data.account.Account
+import dev.wahha.wtube.data.account.Session
 import dev.wahha.wtube.data.account.SessionExpiredException
 import org.schabi.newpipe.extractor.services.youtube.YoutubeParsingHelper.getTextFromObject
 import java.util.UUID
@@ -76,8 +77,8 @@ class ChatPage(
 /** A live stream's chat and the chat replay of a past one, through the web client's `live_chat` endpoints. */
 object LiveChat {
     /** The next piece of chat after [token]; a replay needs the player's position, [offsetMs]. */
-    suspend fun page(token: String, replay: Boolean, offsetMs: Long = 0): ChatPage {
-        val session = Account.active
+    suspend fun page(token: String, replay: Boolean, offsetMs: Long = 0, session: Session? = Account.active): ChatPage {
+        if (session !== Account.active) throw SessionExpiredException()
         val response = if (replay) {
             InnerTube.post(session, "live_chat/get_live_chat_replay") {
                 value("continuation", token)
@@ -86,17 +87,20 @@ object LiveChat {
         } else {
             InnerTube.post(session, "live_chat/get_live_chat") { value("continuation", token) }
         }
+        if (session !== Account.active) throw SessionExpiredException()
         return LiveChatParser.page(response, if (replay) offsetMs else -1)
     }
 
     /** Posts [text] as the account; returns the message as YouTube shows it, if it said. */
-    suspend fun send(params: String, text: String): ChatMessage? {
-        val response = InnerTube.post(Account.active ?: throw SessionExpiredException(), "live_chat/send_message") {
+    suspend fun send(owner: Session, params: String, text: String): ChatMessage? {
+        if (owner !== Account.active) throw SessionExpiredException()
+        val response = InnerTube.post(owner, "live_chat/send_message") {
             value("params", params)
             `object`("richMessage").array("textSegments").`object`().value("text", text).end().end().end()
             value("clientMessageId", UUID.randomUUID().toString())
         }
-        return LiveChatParser.sent(response)
+        if (owner !== Account.active) throw SessionExpiredException()
+        return LiveChatParser.sent(checkActionResponse(response))
     }
 }
 
